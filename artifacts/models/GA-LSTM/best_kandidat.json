@@ -1,0 +1,20 @@
+{
+    "Kandidat_ID": "c6629cd8216ac1a135af743926c288538e943b3a3b7b08e7897202863229f8fe",
+    "Arsitektur": "LSTM",
+    "Kromosom": {
+        "units": 64,
+        "learning_rate": 0.0020269232077344793,
+        "dropout_rate": 0.2333605018635171,
+        "batch_size": 128
+    },
+    "RMSE_Rata_Rata": 1.8855884005685062,
+    "Fitness": 0.5303384314387567,
+    "Epoch_Berjalan": 30,
+    "Epoch_Terbaik": 26,
+    "Jumlah_Parameter": 23300,
+    "Durasi_Detik": 584.327633758001,
+    "Jumlah_Generasi": 10,
+    "Jumlah_Evaluasi": 100,
+    "Jumlah_Kandidat_Unik": 50,
+    "Optimasi_Selesai": true
+}

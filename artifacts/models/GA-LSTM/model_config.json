@@ -1,0 +1,20 @@
+{
+    "units": 64,
+    "learning_rate": 0.0020269232077344793,
+    "dropout_rate": 0.2333605018635171,
+    "batch_size": 128,
+    "model_type": "GA-LSTM",
+    "arsitektur": "LSTM",
+    "input_shape": [
+        48,
+        25
+    ],
+    "output_size": 4,
+    "seed": 42,
+    "fitness": 0.5303384314387567,
+    "rmse_validation": 1.8855884005685062,
+    "optimizer": "Adam",
+    "loss": "MSE",
+    "epochs": 30,
+    "patience": 10
+}
