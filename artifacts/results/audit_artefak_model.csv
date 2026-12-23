@@ -1,0 +1,9 @@
+Model,model.weights.h5,model_config.json,informasi_training.json,training_history.csv,prediksi_validation.csv,evaluasi_validation.csv,Status
+LSTM,True,True,True,True,True,True,Lengkap
+BiLSTM,True,True,True,True,True,True,Lengkap
+VMD-LSTM,True,True,True,True,True,True,Lengkap
+VMD-BiLSTM,True,True,True,True,True,True,Lengkap
+GA-LSTM,True,True,True,True,True,True,Lengkap
+GA-BiLSTM,True,True,True,True,True,True,Lengkap
+VMD-GA-LSTM,True,True,True,True,True,True,Lengkap
+VMD-GA-BiLSTM,True,True,True,True,True,True,Lengkap

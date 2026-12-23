@@ -1,0 +1,9 @@
+Model,metadata_preprocessing.json,train_sequence.npz,validation_sequence.npz,test_sequence.npz,Status
+LSTM,True,True,True,True,Valid
+BiLSTM,True,True,True,True,Valid
+VMD-LSTM,True,True,True,True,Valid
+VMD-BiLSTM,True,True,True,True,Valid
+GA-LSTM,True,True,True,True,Valid
+GA-BiLSTM,True,True,True,True,Valid
+VMD-GA-LSTM,True,True,True,True,Valid
+VMD-GA-BiLSTM,True,True,True,True,Valid

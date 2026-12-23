@@ -1,0 +1,9 @@
+Model,Input_Shape,K_VMD,Alpha_VMD,Mean_RMSE_Validation,Perangkat_Training_Model_Terbaik,Perangkat_Optimasi,Status
+LSTM,"[48, 25]",-,-,1.8997097492552388,Lihat metadata model,Lihat metadata model,Valid
+BiLSTM,"[48, 25]",-,-,1.943556107364914,Lihat metadata model,Lihat metadata model,Valid
+VMD-LSTM,"[48, 32]",8,500,1.9214330374854052,Lihat metadata model,Lihat metadata model,Valid
+VMD-BiLSTM,"[48, 32]",8,500,1.9155247515187022,Lihat metadata model,Lihat metadata model,Valid
+GA-LSTM,"[48, 25]",-,-,1.8855884005685035,Lihat metadata model,Lihat metadata model,Valid
+GA-BiLSTM,"[48, 25]",-,-,1.8861854732865737,Lihat metadata model,Lihat metadata model,Valid
+VMD-GA-LSTM,"[48, 32]",8,500,1.8861682186408115,GPU,GPU dan CPU,Valid
+VMD-GA-BiLSTM,"[48, 32]",8,500,1.9000692792974365,GPU,GPU dan CPU,Valid
