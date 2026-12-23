@@ -1,4 +1,4 @@
-"""WindCast 2.5 — antarmuka publik dan ruang penelitian.
+"""WindCast 2.7 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -76,6 +76,9 @@ h1,h2,h3 {font-family:Manrope,system-ui,sans-serif!important;letter-spacing:-.03
 .wc-callout{background:#d9eef2;color:#215a65;border:1px solid #c9e6e8;border-radius:12px;padding:12px 16px;font-size:13px;margin:8px 0 14px}
 .wc-rule{border-left:4px solid var(--accent);border-radius:12px;background:white;padding:14px 18px;margin:6px 0 12px;color:#24495b}
 .wc-rule b{display:block;color:var(--accent);font-size:17px;margin-bottom:5px}
+.wc-rule .wc-recommend{margin-top:.65rem;border-top:1px solid #e5edf1;padding-top:.65rem;font-size:.95rem;line-height:1.5}
+.wc-rule .wc-recommend strong{color:var(--accent)}
+[data-testid="stRadio"] [role="radiogroup"]{flex-wrap:wrap!important;gap:.35rem 1rem!important}
 [data-testid="stMetric"] {background:#fff;border:1px solid #dceaf0;border-radius:16px;padding:18px}
 [data-testid="stMetricValue"] {color:#0b677b}
 [data-testid="stVerticalBlockBorderWrapper"] {background:#fff;border-radius:16px}
@@ -227,16 +230,19 @@ def forecast_table(df, key):
     if df is None or df.empty: return
     df = df.copy().sort_values(["Model","Horizon_menit"])
     df["Kondisi"] = df.Prediksi_kt.map(lambda x: category(x)[0])
-    columns = {"Model":"Model", "Waktu_Prediksi":"Waktu pengamatan (WIB)", "Waktu_Target":"Waktu perkiraan (WIB)",
+    columns = {"Model":"Model", "Waktu_Prediksi":"Waktu pengamatan (WIB)", "Waktu_Target":"Waktu prediksi (WIB)",
                "Horizon_menit":"Menit ke depan", "Prediksi_kt":"Prediksi (knot)", "Kondisi":"Kondisi"}
     if "Aktual_kt" in df and df.Aktual_kt.notna().any():
         columns["Aktual_kt"] = "Pengamatan aktual (knot)"
     for tcol in ("Waktu_Prediksi","Waktu_Target"):
         df[tcol]=wib_series(df[tcol])
     table = df[list(columns)].rename(columns=columns)
-    st.dataframe(table, hide_index=True, use_container_width=True,
+    st.dataframe(table.drop(columns=["Waktu pengamatan (WIB)"]), hide_index=True, use_container_width=True,
                  column_config={"Prediksi (knot)":st.column_config.NumberColumn(format="%.2f")})
     download(table, "prakiraan_angin.csv", key)
+
+OBS_COLOR = "#2563B5"
+PRED_COLOR = "#D97706"
 
 def utc_line_chart(frame, x_title, y_title, colors=None):
     """Use shifted display coordinates with a UTC scale so browser zone cannot shift WIB twice."""
@@ -253,6 +259,8 @@ def utc_line_chart(frame, x_title, y_title, colors=None):
         color=alt.Color("Seri:N", scale=scale, legend=alt.Legend(title=None, orient="bottom") if len(series)>1 else None),
         tooltip=[alt.Tooltip("Waktu_WIB:N", title="Waktu (WIB)"),"Seri:N",alt.Tooltip("Kecepatan:Q", format=".2f")],
     )
+    if "Prakiraan" in series:
+        chart = chart.encode(strokeDash=alt.StrokeDash("Seri:N", scale=alt.Scale(domain=series, range=[[7,4] if name=="Prakiraan" else [1,0] for name in series]), legend=alt.Legend(title=None, orient="bottom") if len(series)>1 else None))
     st.altair_chart(chart, use_container_width=True)
 
 def plot_forecast(df, historical=None, origin=None):
@@ -267,9 +275,9 @@ def plot_forecast(df, historical=None, origin=None):
         p = known.join(p,how="outer").sort_index()
         if "Prakiraan" in p and origin in known.index and pd.notna(known.loc[origin,"Pengamatan"]):
             p.loc[origin,"Prakiraan"] = known.loc[origin,"Pengamatan"]
-        utc_line_chart(p, "Waktu pengamatan / prediksi (WIB)", "Kecepatan angin (knot)", ["#0b667e","#16a69a"] if len(p.columns)==2 else None)
+        utc_line_chart(p, "Waktu pengamatan / prediksi (WIB)", "Kecepatan angin (knot)", [OBS_COLOR,PRED_COLOR] if len(p.columns)==2 else None)
     else:
-        utc_line_chart(p, "Waktu prediksi (WIB)", "Kecepatan angin (knot)", ["#0c92a4"] if len(p.columns)==1 else None)
+        utc_line_chart(p, "Waktu prediksi (WIB)", "Kecepatan angin (knot)", [PRED_COLOR] if len(p.columns)==1 else None)
 
 def hero(row, origin):
     speed = row.get("target_aktual_kt", np.nan) if row is not None else np.nan
@@ -304,7 +312,7 @@ def home():
             st.caption("Grafik memperlihatkan pengamatan 24 jam sebelum waktu prediksi (jika tersedia) dan perkiraan dua jam berikutnya.")
     else:
         st.info("Prakiraan belum bisa ditampilkan. Data hasil penelitian sedang disiapkan.")
-    st.markdown('<div class="wc-callout">Sumber: METAR Juanda (OGIMET). Data pengamatan historis; pembaruan METAR otomatis belum tersedia. Informasi ini bukan dasar keputusan operasional penerbangan.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wc-callout">Sumber data: METAR Juanda (OGIMET).</div>', unsafe_allow_html=True)
 
 @st.cache_data(show_spinner=False, max_entries=5)
 def prepare_data(blob, meta):
@@ -419,34 +427,37 @@ def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=Non
         del model
         tf.keras.backend.clear_session()
 
-def manual_experiment(df,x,valid,meta,vm,preset,cfg,digest):
+def manual_experiment(df,x,valid,meta,vm,preset,cfg,digest,study_configs):
     st.subheader("Hyperparameter pelatihan")
-    st.caption("Nilai awal mengikuti konfigurasi model pilihan. Sesuaikan parameter, kemudian latih model baru.")
-    key="hp_"+preset
-    defaults={"units":int(cfg.get("units",64)),"learning_rate":float(cfg.get("learning_rate",0.001)),
-              "dropout_rate":float(cfg.get("dropout_rate",0.2)),"batch_size":int(cfg.get("batch_size",64))}
+    st.caption("Pilih nilai yang digunakan pada penelitian. Kombinasi baru dilatih sebagai eksperimen terpisah.")
+    key="hp_26_"+preset
+    defaults={k:cfg[k] for k in ("units","learning_rate","dropout_rate","batch_size")}
+    # Discrete search space verified in the original GA notebooks (3A, 3B, 4A, 4B).
+    # Continuous parameters: discrete menu of actual baseline/final configurations, not a new fabricated grid.
+    unit_choices=[32,64,96,128]
+    batch_sizes=[32,64,128]
+    lr_choices=sorted({float(d["learning_rate"]) for d in study_configs})
+    dropout_choices=sorted({float(d["dropout_rate"]) for d in study_configs})
     c=st.columns(2)
-    unit_choices=sorted(set([16,32,64,96,128,256,defaults["units"]]))
-    units=c[0].selectbox("LSTM units",unit_choices,index=unit_choices.index(defaults["units"]),
-                         key=key+"_u",help="Jumlah unit pada lapisan LSTM.")
-    lr=c[1].number_input("Learning rate",min_value=0.000001,max_value=0.1,value=defaults["learning_rate"],
-                          step=0.0001,format="%.8f",key=key+"_lr",help="Laju pembaruan bobot ketika pelatihan.")
-    dropout=c[0].number_input("Dropout",min_value=0.0,max_value=0.80,value=defaults["dropout_rate"],step=0.05,
-                              format="%.6f",key=key+"_drop")
-    batch_sizes=[16,32,64,128,256]
-    batch=c[1].selectbox("Batch size",batch_sizes,index=batch_sizes.index(defaults["batch_size"]),key=key+"_bs")
-    epochs=c[0].number_input("Epochs",min_value=1,max_value=30,value=5,step=1,key=key+"_ep")
-    patience=c[1].number_input("Early stopping (patience)",min_value=1,max_value=15,value=3,step=1,key=key+"_pa")
-    seed=c[0].number_input("Seed",min_value=0,max_value=2147483647,value=int(cfg.get("seed",cfg.get("Seed",42))),step=1,key=key+"_seed")
-    limit=c[1].selectbox("Maksimum sekuens pelatihan",[256,512,1024,2048],index=1,key=key+"_n",
-                         help="Sampel dibatasi agar pelatihan dapat dijalankan di server CPU.")
+    units=c[0].selectbox("LSTM units",unit_choices,index=unit_choices.index(int(defaults["units"])),key=key+"_u")
+    lr=c[1].selectbox("Learning rate",lr_choices,index=lr_choices.index(float(defaults["learning_rate"])),
+                      format_func=lambda v:f"{v:.10f}".rstrip("0").rstrip("."),key=key+"_lr",
+                      help="Nilai baseline dan kandidat terbaik GA yang tercatat dalam konfigurasi final.")
+    dropout=c[0].selectbox("Dropout",dropout_choices,index=dropout_choices.index(float(defaults["dropout_rate"])),
+                           format_func=lambda v:f"{v:.10f}".rstrip("0").rstrip("."),key=key+"_drop",
+                           help="Nilai baseline dan kandidat terbaik GA yang tercatat dalam konfigurasi final.")
+    batch=c[1].selectbox("Batch size",batch_sizes,index=batch_sizes.index(int(defaults["batch_size"])),key=key+"_bs")
+    epochs=c[0].selectbox("Epochs maksimum",[30],key=key+"_ep",help="Nilai tetap sesuai notebook penelitian.")
+    patience=c[1].selectbox("Early stopping (patience)",[10],key=key+"_pa",help="Nilai tetap sesuai notebook penelitian.")
+    seed=c[0].selectbox("Seed",[42],key=key+"_seed",help="Seed konfigurasi final yang digunakan WindCast.")
+    limit=c[1].selectbox("Ukuran sampel eksperimen (GUI)",[256,512,1024,2048],index=1,key=key+"_n",
+                         help="Batas sekuens pelatihan untuk server CPU, bukan hyperparameter penelitian. Validasi dan pengujian dipisahkan secara kronologis dari sampel data; bukan evaluasi final.")
     params={"units":int(units),"learning_rate":float(lr),"dropout_rate":float(dropout),"batch_size":int(batch),
             "epochs":int(epochs),"patience":int(patience),"seed":int(seed)}
     if preset.startswith("VMD-"):
         st.caption(f"VMD mengikuti konfigurasi penelitian: K={vm['config']['K']}, alpha={vm['config']['alpha']}.")
     if "GA-" in preset:
         st.caption("Parameter hasil GA digunakan sebagai nilai awal. Mode manual tidak menjalankan optimasi Genetic Algorithm.")
-    st.info("Eksperimen terbatas: data dibagi secara kronologis 70% / 15% / 15%, menggunakan sampel dan skala asli penelitian. Metrik ini bersifat demonstrasi, bukan hasil pengujian final. Bobot model final tidak diubah.")
     sig=(digest,preset,tuple(params.items()),limit)
     if st.button("Latih & evaluasi model",type="primary",key="manual_run"):
         st.session_state.pop("manual_result",None)
@@ -487,7 +498,7 @@ def inference():
     except Exception:
         st.info("Paket model belum lengkap. Prakiraan tersimpan masih bisa dibuka.")
         return
-    model=st.selectbox("Pilih model",list(MODELS),index=MODELS.index(lock["Selected_Model"]),key="advanced_model")
+    model=st.radio("Pilih model · 8 pilihan",list(MODELS),index=MODELS.index(lock["Selected_Model"]),key="advanced_model",horizontal=True)
     cfg=lock["Models"][model]["Config"]
     if not manual:
         with st.expander("Hyperparameter model final",expanded=True):
@@ -523,7 +534,7 @@ def inference():
     digest=hashlib.sha256(blob).hexdigest()
     st.caption(f"{len(df):,} baris · {len(valid):,} jendela input valid")
     if manual:
-        manual_experiment(df,x,valid,meta,vm,model,cfg,digest)
+        manual_experiment(df,x,valid,meta,vm,model,cfg,digest,[lock["Models"][m]["Config"] for m in MODELS])
         return
     dates=sorted({wib_time(df.timestamp.iloc[i]).date() for i in valid})
     c1,c2=st.columns(2)
@@ -653,13 +664,14 @@ def prediction_chart(frame):
     base = alt.Chart(data).encode(
         x=alt.X("Waktu_WIB:N", sort=labels, title="Waktu prediksi (WIB)", axis=alt.Axis(labelAngle=0, labelPadding=9)),
         y=alt.Y("Kecepatan:Q", title="Kecepatan angin (knot)", scale=alt.Scale(zero=True)),
-        color=alt.Color("Seri:N", scale=alt.Scale(domain=list(cols.values()),range=["#0b939e","#e4a23d"][:len(cols)]),
+        color=alt.Color("Seri:N", scale=alt.Scale(domain=list(cols.values()),range=[PRED_COLOR,OBS_COLOR][:len(cols)]),
                         legend=alt.Legend(title=None, orient="top", symbolStrokeWidth=3)),
         tooltip=[alt.Tooltip("Waktu_WIB:N",title="Waktu WIB"),alt.Tooltip("Waktu_UTC:N",title="UTC"),
                  alt.Tooltip("Horizon_menit:Q",title="Menit ke depan"),"Seri:N",
                  alt.Tooltip("Kecepatan:Q",title="Kecepatan (knot)",format=".2f")]
     )
-    chart = (base.mark_line(strokeWidth=3.5, point=alt.OverlayMarkDef(size=92,filled=True)) +
+    chart = (base.mark_line(strokeWidth=3.5, point=alt.OverlayMarkDef(size=92,filled=True)).encode(
+                 strokeDash=alt.StrokeDash("Seri:N", scale=alt.Scale(domain=list(cols.values()), range=[[7,4] if n=="Prediksi" else [1,0] for n in cols.values()]),legend=alt.Legend(title=None,orient="top"))) +
              base.transform_filter(alt.datum.Seri=="Prediksi").mark_text(dy=-15,fontSize=13,fontWeight=700)
              .encode(text=alt.Text("Kecepatan:Q",format=".2f"))).properties(height=255)
     st.altair_chart(chart, use_container_width=True)
@@ -696,7 +708,7 @@ def forecast_by_time(periods):
         st.info("Model terpilih belum tersedia.");return
     model=selected
     with st.expander("Pilih model (opsional)"):
-        model=st.selectbox("Model prediksi",list(MODELS),index=MODELS.index(selected),key="visual_model",
+        model=st.radio("Model prediksi · 8 pilihan",list(MODELS),index=MODELS.index(selected),key="visual_model",horizontal=True,
                            format_func=lambda m:f"{m} · Model terpilih" if m==selected else m)
     archive=stored_forecasts(model)
     origin, latest=select_forecast_day(periods,archive,"v23_forecast")
@@ -757,7 +769,7 @@ def history_by_day(periods):
     cols[2].metric("Pengamatan tersedia",str(len(observed)))
     st.markdown("### Kecepatan angin teramati")
     utc_line_chart(daily.set_index("timestamp").rename(columns={"target_aktual_kt":"Kecepatan angin"}),
-                   "Waktu pengamatan (WIB)","Kecepatan angin (knot)",["#0d91a3"])
+                   "Waktu pengamatan (WIB)","Kecepatan angin (knot)",[OBS_COLOR])
     with st.expander("Rincian pengamatan"):
         table=wib_table(daily).rename(columns={"target_aktual_kt":"Kecepatan angin (knot)"})
         st.dataframe(table,hide_index=True,use_container_width=True)
@@ -783,16 +795,21 @@ def indicators():
     if f is not None:
         st.write("Prediksi berdasarkan pengamatan **"+fmt_date(f.Waktu_Prediksi.iloc[0])+"**")
         forecast_cards(f)
-    for name, bounds, color, message in [
-        ("Normal","Kurang dari 15 knot","#10806a","Kecepatan angin berada di bawah batas perhatian WindCast."),
-        ("Perlu perhatian","15 hingga kurang dari 25 knot","#9b6108","Perhatikan perubahan kecepatan angin dan pantau informasi cuaca resmi. "),
-        ("Tinggi","25 knot atau lebih","#bb3546","Mencapai batas kecepatan angin dalam kriteria cuaca ekstrem pada Laporan Pemantauan BBMKG Wilayah II, Februari 2023. Pantau peringatan cuaca resmi.")]:
-        st.markdown(f'<div class="wc-rule" style="--accent:{color}"><b>{name} · {bounds}</b>{message}</div>',unsafe_allow_html=True)
-    st.markdown("**Rujukan kriteria angin ekstrem**")
-    st.write("Batas 25 knot mengacu pada Laporan Pemantauan BBMKG Wilayah II (Februari 2023), lampiran istilah cuaca ekstrem. ")
-    st.markdown("[Laporan Pemantauan BBMKG Wilayah II, Februari 2023](https://bbmkg2.bmkg.go.id/wp-content/uploads/2023/07/3.-Laptau-Feb-2023-FIX.pdf#page=53)")
-    st.markdown("[Peraturan BMKG Nomor 9 Tahun 2022 tentang Penyediaan dan Penyebarluasan Peringatan Dini Cuaca Ekstrem](https://jdih.bmkg.go.id/dokumen/detail/4197)")
-    st.caption("Indikator ini bukan peringatan resmi BMKG dan tidak boleh digunakan sebagai dasar tunggal keputusan operasional penerbangan.")
+    for name, bounds, color, message, recommendation in [
+        ("Normal","Kurang dari 15 knot","#10806a","Kecepatan angin berada pada kategori normal WindCast.",
+         "Tetap pantau informasi cuaca resmi (METAR dan TAF) serta kondisi angin sebelum keberangkatan maupun pendaratan."),
+        ("Perlu perhatian","15 hingga kurang dari 25 knot","#9b6108","Kecepatan angin mulai memerlukan perhatian lebih.",
+         "Pantau perubahan kecepatan dan arah angin secara berkala. Perhatikan kondisi cuaca yang dapat memengaruhi proses lepas landas dan pendaratan."),
+        ("Tinggi","25 knot atau lebih","#bb3546","Kecepatan angin mencapai kriteria angin kencang.",
+         "Tingkatkan kewaspadaan, periksa informasi cuaca resmi, dan koordinasikan kondisi penerbangan dengan pihak operasional sesuai prosedur yang berlaku.")]:
+        st.markdown(f'<div class="wc-rule" style="--accent:{color}"><b>{name} · {bounds}</b>{message}<div class="wc-recommend"><strong>Rekomendasi:</strong> {recommendation}</div></div>',unsafe_allow_html=True)
+    st.markdown("**Acuan rekomendasi**")
+    st.write("Kategori mengikuti rancangan penelitian WindCast. Batas 25 knot mengacu pada kriteria cuaca ekstrem BBMKG Wilayah II; rekomendasi pemantauan disusun dengan mengacu pada informasi meteorologi penerbangan BMKG dan pembahasan angin dalam FAA Aviation Weather Handbook.")
+    st.markdown("[Laporan Pemantauan BBMKG Wilayah II, Februari 2023, hlm. 53](https://bbmkg2.bmkg.go.id/wp-content/uploads/2023/07/3.-Laptau-Feb-2023-FIX.pdf#page=53)")
+    st.markdown("[Surat Edaran BMKG SE.1/DM/II/2025 – METAR, SPECI dan TAF](https://web-aviation.bmkg.go.id/storage/files/15183/SE_OPMET_2025.pdf) · [Informasi meteorologi penerbangan BMKG](https://web-aviation.bmkg.go.id/)")
+    st.markdown("[FAA Aviation Weather Handbook, FAA-H-8083-28B, Bab 10 §10.7 – Adverse Winds](https://www.faa.gov/sites/faa.gov/files/FAA-H-8083-28B.pdf#page=131)")
+    st.caption("Indikator WindCast merupakan informasi pendukung dan bukan penentu kelayakan penerbangan atau peringatan resmi.")
+
 
 def comparison():
     st.subheader("Perbandingan performa model")
@@ -927,7 +944,7 @@ def about():
     tab=st.radio("Bagian",["Informasi sistem","Hasil penelitian"],horizontal=True,key="about_tab")
     if tab=="Informasi sistem":
         st.subheader("Peramalan angin jangka pendek")
-        st.write("WindCast merupakan sistem berbasis web untuk menyajikan perkiraan kecepatan angin di Bandara Internasional Juanda hingga dua jam ke depan, pada interval 30 menit.")
+        st.write("WindCast merupakan sistem berbasis web untuk menyajikan perkiraan kecepatan angin di Bandara Internasional Juanda hingga dua jam ke depan, pada interval 30 menit. Sistem ini menyediakan informasi pendukung bagi pilot, maskapai, dan pihak operasional bandara serta dapat diakses oleh masyarakat umum.")
         c=st.columns(3);c[0].metric("Model diteliti",len(MODELS));c[1].metric("Waktu perkiraan","30–120 menit");c[2].metric("Model terpilih",locked_model() or "—")
         st.subheader("Sumber data")
         st.write("Laporan METAR Stasiun Meteorologi Juanda (WARR) yang diperoleh melalui OGIMET, kemudian diproses sesuai metode penelitian.")
