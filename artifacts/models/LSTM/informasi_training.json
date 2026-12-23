@@ -1,0 +1,8 @@
+{
+    "Model": "LSTM",
+    "Epoch_berjalan": 30,
+    "Epoch_terbaik": 27,
+    "Validation_loss_terbaik": 0.004055775236338377,
+    "Durasi_training_detik": 772.1144114839999,
+    "Jumlah_parameter": 23300
+}
