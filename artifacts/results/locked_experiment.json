@@ -1,0 +1,217 @@
+{
+    "Baseline": "LSTM",
+    "Selection_Criterion": "Mean Validation RMSE",
+    "Selected_Model": "GA-LSTM",
+    "Horizons": [
+        30,
+        60,
+        90,
+        120
+    ],
+    "Dataset_SHA256": {
+        "metadata_preprocessing.json": "6ee214818b46baa5b59d30c434db541a1a4e08873fa045d016ca3901db419167",
+        "train_sequence.npz": "e3813aace32caeb7b8c71738ee957e5f98ea339cbf281f809cb7b66fe94d1f8c",
+        "validation_sequence.npz": "af6ee0820f5e86be8abd51b2b173273f815c141a95b8aef96dd59c1828f35ca1",
+        "test_sequence.npz": "3264ef7aaf4dfd5946b338a4b4da4727eaa6e1254e246ac146d61ba0dfe62726"
+    },
+    "Models": {
+        "LSTM": {
+            "Config": {
+                "units": 64,
+                "learning_rate": 0.001,
+                "dropout_rate": 0.2,
+                "batch_size": 64,
+                "epochs": 30,
+                "patience": 10,
+                "input_shape": [
+                    48,
+                    25
+                ],
+                "output_size": 4,
+                "recurrent_layers": 1,
+                "bilstm_units_per_direction": 64,
+                "optimizer": "Adam",
+                "loss": "MSE",
+                "seed": 42,
+                "shuffle": false,
+                "model_type": "LSTM",
+                "jumlah_parameter": 23300
+            },
+            "Weights_SHA256": "b96d4548fe670b167937977bc53c37a5d27989fbccf8d12a320b3b7858b2d244"
+        },
+        "BiLSTM": {
+            "Config": {
+                "units": 64,
+                "learning_rate": 0.001,
+                "dropout_rate": 0.2,
+                "batch_size": 64,
+                "epochs": 30,
+                "patience": 10,
+                "input_shape": [
+                    48,
+                    25
+                ],
+                "output_size": 4,
+                "recurrent_layers": 1,
+                "bilstm_units_per_direction": 64,
+                "optimizer": "Adam",
+                "loss": "MSE",
+                "seed": 42,
+                "shuffle": false,
+                "model_type": "BiLSTM",
+                "jumlah_parameter": 46596
+            },
+            "Weights_SHA256": "b0d4f73991c410234c3ee5c4d3866af34f6fccba62a4e6fd804227ec2f73bc90"
+        },
+        "VMD-LSTM": {
+            "Config": {
+                "units": 64,
+                "learning_rate": 0.001,
+                "dropout_rate": 0.2,
+                "batch_size": 64,
+                "epochs": 30,
+                "patience": 10,
+                "recurrent_layers": 1,
+                "bilstm_units_per_direction": 64,
+                "optimizer": "Adam",
+                "loss": "MSE",
+                "seed": 42,
+                "shuffle": false,
+                "output_size": 4,
+                "input_shape": [
+                    48,
+                    32
+                ],
+                "model_type": "VMD-LSTM",
+                "jumlah_parameter": 25092,
+                "vmd_config": {
+                    "K": 8,
+                    "alpha": 500.0,
+                    "tau": 0.0,
+                    "DC": 0,
+                    "init": 1,
+                    "tol": 1e-06,
+                    "max_iter": 500,
+                    "window": 48,
+                    "mirror": true
+                }
+            },
+            "Weights_SHA256": "b3a531159a920dfe7062937b3044c17b35cb89d1a4509a0eb187af8882bd5cc3"
+        },
+        "VMD-BiLSTM": {
+            "Config": {
+                "units": 64,
+                "learning_rate": 0.001,
+                "dropout_rate": 0.2,
+                "batch_size": 64,
+                "epochs": 30,
+                "patience": 10,
+                "recurrent_layers": 1,
+                "bilstm_units_per_direction": 64,
+                "optimizer": "Adam",
+                "loss": "MSE",
+                "seed": 42,
+                "shuffle": false,
+                "output_size": 4,
+                "input_shape": [
+                    48,
+                    32
+                ],
+                "model_type": "VMD-BiLSTM",
+                "jumlah_parameter": 50180,
+                "vmd_config": {
+                    "K": 8,
+                    "alpha": 500.0,
+                    "tau": 0.0,
+                    "DC": 0,
+                    "init": 1,
+                    "tol": 1e-06,
+                    "max_iter": 500,
+                    "window": 48,
+                    "mirror": true
+                }
+            },
+            "Weights_SHA256": "99146416881716e34304ea8287941ee786be99183d026bacec5f9de77f95bcb9"
+        },
+        "GA-LSTM": {
+            "Config": {
+                "units": 64,
+                "learning_rate": 0.0020269232077344793,
+                "dropout_rate": 0.2333605018635171,
+                "batch_size": 128,
+                "model_type": "GA-LSTM",
+                "arsitektur": "LSTM",
+                "input_shape": [
+                    48,
+                    25
+                ],
+                "output_size": 4,
+                "seed": 42,
+                "fitness": 0.5303384314387567,
+                "rmse_validation": 1.8855884005685062,
+                "optimizer": "Adam",
+                "loss": "MSE",
+                "epochs": 30,
+                "patience": 10
+            },
+            "Weights_SHA256": "0fd8de657426849e4f715ac3854f65d55ce9269a3338b1af2f985886c0d67dc3"
+        },
+        "GA-BiLSTM": {
+            "Config": {
+                "units": 32,
+                "learning_rate": 0.0010323557440877304,
+                "dropout_rate": 0.48781117581837796,
+                "batch_size": 128,
+                "model_type": "GA-BiLSTM",
+                "arsitektur": "BiLSTM",
+                "input_shape": [
+                    48,
+                    25
+                ],
+                "output_size": 4,
+                "seed": 42,
+                "fitness": 0.5301705526105256,
+                "rmse_validation": 1.886185473286585,
+                "optimizer": "Adam",
+                "loss": "MSE",
+                "epochs": 30,
+                "patience": 10
+            },
+            "Weights_SHA256": "192685dfc6640ef15d8458d6e52437eb28a2b670fb3e069a4de4247cec992100"
+        },
+        "VMD-GA-LSTM": {
+            "Config": {
+                "Model": "VMD-GA-LSTM",
+                "Arsitektur": "LSTM",
+                "input_shape": [
+                    48,
+                    32
+                ],
+                "output_size": 4,
+                "units": 96,
+                "learning_rate": 0.0010323557440877304,
+                "dropout_rate": 0.27759902116341234,
+                "batch_size": 128,
+                "Seed": 42
+            },
+            "Weights_SHA256": "5b3f60605e96d4babe04aa8e64108603e043b4c872e2178f45b9c244a71427d4"
+        },
+        "VMD-GA-BiLSTM": {
+            "Config": {
+                "Model": "VMD-GA-BiLSTM",
+                "Arsitektur": "BiLSTM",
+                "input_shape": [
+                    48,
+                    32
+                ],
+                "output_size": 4,
+                "units": 128,
+                "learning_rate": 0.0037709004399025543,
+                "dropout_rate": 0.4633824944243009,
+                "batch_size": 64,
+                "Seed": 42
+            },
+            "Weights_SHA256": "619a5715208685931ba53bae05ce8069abe3d9441504bf7a655c05eacc2261c4"
+        }
+    }
+}
