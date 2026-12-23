@@ -1,0 +1,19 @@
+{
+    "Model": "VMD-GA-BiLSTM",
+    "Epoch_Berjalan": 30,
+    "Epoch_Terbaik": 20,
+    "Jumlah_Parameter": 165892,
+    "Durasi_Detik": 2331.7336227910005,
+    "RMSE_Validation": 1.9000692914849158,
+    "Fitness": 0.5262965930866279,
+    "Perangkat": {
+        "jenis": "CPU",
+        "device": "/CPU:0",
+        "gpu": [],
+        "cpu": "x86_64",
+        "cpu_count": 4,
+        "keras": "3.13.2",
+        "tensorflow": "2.21.0",
+        "deterministik": true
+    }
+}

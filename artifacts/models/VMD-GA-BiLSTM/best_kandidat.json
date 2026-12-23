@@ -1,0 +1,29 @@
+{
+    "Kandidat_ID": "295c4435ff87aa154758e0c2a73761106869985e26d49c4f34d2d962b72bf6ca",
+    "Arsitektur": "BiLSTM",
+    "Kromosom": {
+        "units": 128,
+        "learning_rate": 0.0037709004399025543,
+        "dropout_rate": 0.4633824944243009,
+        "batch_size": 64
+    },
+    "RMSE_Rata_Rata": 1.9000692914849158,
+    "Fitness": 0.5262965930866279,
+    "Epoch_Berjalan": 30,
+    "Epoch_Terbaik": 20,
+    "Jumlah_Parameter": 165892,
+    "Durasi_Detik": 2331.7336227910005,
+    "Perangkat_Training": {
+        "jenis": "GPU",
+        "device": "/GPU:0",
+        "gpu": [
+            "Tesla T4",
+            "Tesla T4"
+        ],
+        "cpu": "x86_64",
+        "cpu_count": 4,
+        "keras": "3.13.2",
+        "tensorflow": "2.21.0",
+        "deterministik": true
+    }
+}

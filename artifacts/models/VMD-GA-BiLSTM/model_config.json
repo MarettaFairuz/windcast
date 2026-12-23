@@ -1,0 +1,14 @@
+{
+    "Model": "VMD-GA-BiLSTM",
+    "Arsitektur": "BiLSTM",
+    "input_shape": [
+        48,
+        32
+    ],
+    "output_size": 4,
+    "units": 128,
+    "learning_rate": 0.0037709004399025543,
+    "dropout_rate": 0.4633824944243009,
+    "batch_size": 64,
+    "Seed": 42
+}

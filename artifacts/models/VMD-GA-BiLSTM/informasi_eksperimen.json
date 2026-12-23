@@ -1,0 +1,133 @@
+{
+    "Skenario": 4,
+    "Nama_Skenario": "VMD-GA-BiLSTM",
+    "Model": [
+        "VMD-GA-BiLSTM"
+    ],
+    "GA": true,
+    "VMD": true,
+    "GA_Config": {
+        "search_space": {
+            "units": [
+                32,
+                64,
+                96,
+                128
+            ],
+            "learning_rate": [
+                0.0001,
+                0.01
+            ],
+            "dropout_rate": [
+                0.0,
+                0.5
+            ],
+            "batch_size": [
+                32,
+                64,
+                128
+            ]
+        },
+        "population_size": 10,
+        "max_generations": 10,
+        "tournament_size": 3,
+        "crossover_rate": 0.8,
+        "mutation_rate": 0.1,
+        "ga_patience": 5,
+        "epochs": 30,
+        "training_patience": 10,
+        "seed": 42,
+        "optimizer": "Adam",
+        "loss": "MSE",
+        "fitness": "Mean RMSE validation 4 horizon",
+        "elitism": 1,
+        "mutation_method": "Random reset",
+        "learning_rate_sampling": "Uniform linear",
+        "shuffle": false
+    },
+    "VMD_Config": {
+        "K": 8,
+        "alpha": 500.0,
+        "tau": 0.0,
+        "DC": 0,
+        "init": 1,
+        "tol": 1e-06,
+        "max_iter": 500,
+        "window": 48,
+        "mirror": true
+    },
+    "Normalisasi_Input": "zscore",
+    "Normalisasi_Target": "minmax",
+    "Identitas_Dataset": {
+        "metadata_preprocessing.json": "6ee214818b46baa5b59d30c434db541a1a4e08873fa045d016ca3901db419167",
+        "train_sequence.npz": "e3813aace32caeb7b8c71738ee957e5f98ea339cbf281f809cb7b66fe94d1f8c",
+        "validation_sequence.npz": "af6ee0820f5e86be8abd51b2b173273f815c141a95b8aef96dd59c1828f35ca1",
+        "test_sequence.npz": "3264ef7aaf4dfd5946b338a4b4da4727eaa6e1254e246ac146d61ba0dfe62726"
+    },
+    "Identitas_VMD": {
+        "metadata_preprocessing.json": "6ee214818b46baa5b59d30c434db541a1a4e08873fa045d016ca3901db419167",
+        "identitas_dataset.json": "55f1ebc39fbcdafc5dce0dddafcf4b9e83ebe6783d6ea3f6ade9ffaa56639ac0",
+        "vmd_config.json": "b4dd7ad930fcfc3df0d370935db540657dedb99f0f49d7b961f6404e6fbd90fa",
+        "vmd_scratch.py": "debae08b4e7a3ef637ffbbd8f95be3ff5bcc02a112bfbf818a4f22d82ff93a26",
+        "train_vmd_sequence.npz": "cf51b7dafbd63ec22ba1c4487db59c4000a7c7a8888d91966c071559c3097aac",
+        "validation_vmd_sequence.npz": "e37cb7fd7b4215a6cad0fc53a573430fa2d984c211aa5cb56c7bce4175440163"
+    },
+    "ID_Eksperimen": "4f75c779730725f074eb5b92d618fb0401a1923e855986028a433bb639c6efdb",
+    "Best_Kandidat": {
+        "Kandidat_ID": "295c4435ff87aa154758e0c2a73761106869985e26d49c4f34d2d962b72bf6ca",
+        "Arsitektur": "BiLSTM",
+        "Kromosom": {
+            "units": 128,
+            "learning_rate": 0.0037709004399025543,
+            "dropout_rate": 0.4633824944243009,
+            "batch_size": 64
+        },
+        "RMSE_Rata_Rata": 1.9000692914849158,
+        "Fitness": 0.5262965930866279,
+        "Epoch_Berjalan": 30,
+        "Epoch_Terbaik": 20,
+        "Jumlah_Parameter": 165892,
+        "Durasi_Detik": 2331.7336227910005,
+        "Perangkat_Training": {
+            "jenis": "GPU",
+            "device": "/GPU:0",
+            "gpu": [
+                "Tesla T4",
+                "Tesla T4"
+            ],
+            "cpu": "x86_64",
+            "cpu_count": 4,
+            "keras": "3.13.2",
+            "tensorflow": "2.21.0",
+            "deterministik": true
+        }
+    },
+    "Seed": 42,
+    "TensorFlow_Version": "2.21.0",
+    "Perangkat_Komputasi": {
+        "jenis": "CPU",
+        "device": "/CPU:0",
+        "gpu": [],
+        "cpu": "x86_64",
+        "cpu_count": 4,
+        "keras": "3.13.2",
+        "tensorflow": "2.21.0",
+        "deterministik": true
+    },
+    "Input_Shape": [
+        48,
+        32
+    ],
+    "Horizon_Menit": [
+        30,
+        60,
+        90,
+        120
+    ],
+    "Jumlah_Training": 62921,
+    "Jumlah_Validation": 13220,
+    "Jumlah_Generasi": 6,
+    "Jumlah_Kandidat_Unik": 30,
+    "Optimasi_Selesai": true,
+    "Testing_Selesai": false
+}
