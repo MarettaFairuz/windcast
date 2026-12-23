@@ -1,4 +1,4 @@
-"""WindCast 2.0 — antarmuka publik dan ruang penelitian.
+"""WindCast 2.3 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -9,12 +9,13 @@ import hashlib
 import math
 import numpy as np
 import pandas as pd
+import altair as alt
 import streamlit as st
 from engine import MODELS, HORIZONS, read_contract, read_json, ready_windows, make_window, predict
 
 ROOT = Path(__file__).resolve().parent
 A, R = ROOT / "artifacts", ROOT / "artifacts" / "results"
-st.set_page_config(page_title="WindCast | Prakiraan Angin", page_icon="🌬️", layout="wide",
+st.set_page_config(page_title="WindCast | Prediksi Angin Jangka Pendek", page_icon="🌬️", layout="wide",
                    initial_sidebar_state="expanded")
 
 st.markdown("""<style>
@@ -28,14 +29,17 @@ h1,h2,h3 {font-family:Manrope,system-ui,sans-serif!important;letter-spacing:-.03
 [data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding:1.6rem 1.1rem}
 [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {color:#c9e6ef}
 [data-testid="stSidebar"] h1,[data-testid="stSidebar"] h2,[data-testid="stSidebar"] h3 {color:#fff!important}
-[data-testid="stSidebar"] [role="radiogroup"] {gap:.4rem}
-[data-testid="stSidebar"] [role="radiogroup"] label {
-  border:1px solid transparent;border-radius:12px;padding:.65rem .7rem;background:transparent;
-  transition:background .15s;min-height:47px
+[data-testid="stSidebar"] [data-testid="stButton"] button {
+  width:100%; min-height:48px; border-radius:10px; justify-content:flex-start;
+  padding:.65rem .9rem; border:1px solid transparent; color:#ecfaff!important;
+  background:transparent; font-weight:600; box-shadow:none;
 }
-[data-testid="stSidebar"] [role="radiogroup"] label p {color:#ecfaff!important;font-weight:600;font-size:.94rem}
-[data-testid="stSidebar"] [role="radiogroup"] label:hover {background:#ffffff16}
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {background:#18a9ac35;border-color:#65e4df55}
+[data-testid="stSidebar"] [data-testid="stButton"] button p {color:#ecfaff!important;font-size:.96rem;font-weight:650}
+[data-testid="stSidebar"] [data-testid="stButton"] button:hover {background:#ffffff16;border-color:#ffffff25}
+[data-testid="stSidebar"] [data-testid="stButton"] button[kind="primary"] {
+  background:#18a9ac35;border-color:#65e4df55;color:#fff!important
+}
+[data-testid="stSidebar"] [data-testid="stButton"] button:focus-visible {outline:2px solid #b9fff3}
 [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {color:#b4d9e4!important}
 [data-testid="stSidebar"] hr {border-color:#ffffff35}
 [data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] button {color:#fff}
@@ -44,7 +48,6 @@ h1,h2,h3 {font-family:Manrope,system-ui,sans-serif!important;letter-spacing:-.03
 .wc-brand b{font-family:Manrope,system-ui,sans-serif;color:#fff;font-size:1.45rem;letter-spacing:-.04em}
 .wc-brand small{display:block;color:#a9d4e3;font-size:.72rem;letter-spacing:.04em}
 .wc-hero {position:relative;overflow:hidden;border-radius:24px;padding:30px 34px;background:linear-gradient(112deg,#0c3055 0%,#075c76 64%,#0e9b9b 100%);color:#fff;box-shadow:0 12px 34px #16577b22}
-.wc-hero::after {content:"";position:absolute;inset:-95px -80px auto auto;width:430px;height:430px;border-radius:50%;border:1px solid #c3f9ed35;box-shadow:0 0 0 25px #fff1,0 0 0 65px #fff1,0 0 0 110px #fff1;pointer-events:none}
 .wc-hero-inner{position:relative;z-index:1}
 .wc-location{font-size:13px;color:#c5f4f4;font-weight:600;letter-spacing:.04em}
 .wc-hero h2 {font-family:Manrope,system-ui,sans-serif!important;color:#fff!important;font-size:clamp(25px,2.7vw,38px);line-height:1.2;margin:.5rem 0 .6rem;max-width:680px;padding:0}
@@ -55,7 +58,7 @@ h1,h2,h3 {font-family:Manrope,system-ui,sans-serif!important;letter-spacing:-.03
 .wc-hero-stat strong{font-size:clamp(21px,3vw,38px);font-weight:800;line-height:1.2;color:#fff;display:inline-block;letter-spacing:-.05em;overflow-wrap:anywhere}
 .wc-hero-stat small{color:#c5edef;font-size:12px;display:block;margin-top:4px}
 .wc-hero-stat strong.wc-sm{font-size:clamp(16px,2.1vw,25px)}
-.wc-archive{display:inline-block;padding:5px 10px;background:#ffffff22;border-radius:7px;font-weight:600;font-size:12px;color:#fff;margin-bottom:12px}
+.wc-hero-stat .wc-compass{font-size:13px;color:#e5f8fa;font-weight:650;margin-top:5px}
 .wc-forecast-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:4px 0 18px}
 .wc-card{background:#fff;border:1px solid #d9e9ef;border-radius:17px;padding:18px 17px;min-width:0;box-shadow:0 6px 15px #1b4a6410;border-top:3px solid var(--accent)}
 .wc-card .wc-time{color:#54788c;font-size:12px;font-weight:600}
@@ -82,7 +85,17 @@ def fmt_date(value, with_time=True):
     t = pd.Timestamp(value)
     if pd.isna(t):
         return "Tidak tersedia"
-    return f"{t.day} {MONTHS[t.month]} {t.year}" + (f", {t:%H:%M}" if with_time else "")
+    return f"{t.day} {MONTHS[t.month]} {t.year}" + (f", {t:%H:%M} UTC" if with_time else "")
+
+def fmt_wib(value):
+    original = pd.Timestamp(value)
+    if pd.isna(original):
+        return "—"
+    local = original + pd.Timedelta(hours=7)
+    # Tampilkan tanggal WIB jika konversi melintasi tanggal UTC.
+    if local.date() != original.date():
+        return f"{local.day} {MONTHS[local.month]} {local.year}, {local:%H:%M} WIB"
+    return f"{local:%H:%M} WIB"
 
 def fmt_num(value, digits=1):
     return f"{float(value):,.{digits}f}".replace(",", "@").replace(".", ",").replace("@", ".") if pd.notna(value) and np.isfinite(float(value)) else "—"
@@ -150,14 +163,15 @@ def get_observation(df, origin):
     return sub.iloc[-1]
 
 def direction(row):
-    if row is None or row.get("arah_missing", 1) == 1: return "—"
-    if row.get("arah_tenang", 0) == 1: return "Tenang"
-    if row.get("arah_variabel", 0) == 1: return "Bervariasi"
+    if row is None or row.get("arah_missing", 1) == 1: return ("—", "Arah tidak tersedia")
+    if row.get("arah_tenang", 0) == 1: return ("Tenang", "Tidak ada arah tetap")
+    if row.get("arah_variabel", 0) == 1: return ("Bervariasi", "Arah tidak tetap")
     s, c = row.get("arah_sin", np.nan), row.get("arah_cos", np.nan)
-    if not np.isfinite([s,c]).all() or math.hypot(s,c) < 0.5: return "—"
+    if not np.isfinite([s,c]).all() or math.hypot(s,c) < 0.5: return ("—", "Arah tidak tersedia")
     angle = round(math.degrees(math.atan2(s, c))) % 360
-    compass = ["U","TL","T","TG","S","BD","B","BL"][int((angle+22.5)//45)%8]
-    return f"{angle}° {compass}"
+    # Delapan sektor mata angin mengikuti klasifikasi pada data METAR penelitian.
+    compass = ["Utara","Timur Laut","Timur","Tenggara","Selatan","Barat Daya","Barat","Barat Laut"][int((angle+22.5)//45)%8]
+    return (f"{angle}°", compass)
 
 def gust(row):
     if row is None: return "—"
@@ -177,19 +191,38 @@ def forecast_cards(df):
     cards = []
     for _, r in df.sort_values("Horizon_menit").iterrows():
         _, fg, _ = category(r.Prediksi_kt)
-        cards.append(f'<div class="wc-card" style="--accent:{fg}"><div class="wc-time">+{int(r.Horizon_menit)} menit</div><div class="wc-hour">{pd.Timestamp(r.Waktu_Target):%H:%M}</div><div class="wc-value">{fmt_num(r.Prediksi_kt,2)}<span class="wc-unit">knot</span></div>{pill(r.Prediksi_kt)}</div>')
+        cards.append(f'<div class="wc-card" style="--accent:{fg}"><div class="wc-time">+{int(r.Horizon_menit)} menit</div><div class="wc-hour">{pd.Timestamp(r.Waktu_Target):%H:%M} UTC</div><div class="wc-time">{escape(fmt_wib(r.Waktu_Target))}</div><div class="wc-value">{fmt_num(r.Prediksi_kt,2)}<span class="wc-unit">knot</span></div>{pill(r.Prediksi_kt)}</div>')
     st.markdown('<div class="wc-forecast-grid">'+"".join(cards)+"</div>", unsafe_allow_html=True)
 
 def forecast_table(df, key):
     if df is None or df.empty: return
     df = df.copy().sort_values(["Model","Horizon_menit"])
     df["Kondisi"] = df.Prediksi_kt.map(lambda x: category(x)[0])
-    columns = {"Model":"Model", "Waktu_Prediksi":"Waktu pengamatan", "Waktu_Target":"Waktu perkiraan",
+    columns = {"Model":"Model", "Waktu_Prediksi":"Waktu pengamatan (UTC)", "Waktu_Target":"Waktu perkiraan (UTC)",
                "Horizon_menit":"Menit ke depan", "Prediksi_kt":"Prediksi (knot)", "Kondisi":"Kondisi"}
+    if "Aktual_kt" in df and df.Aktual_kt.notna().any():
+        columns["Aktual_kt"] = "Pengamatan aktual (knot)"
     table = df[list(columns)].rename(columns=columns)
     st.dataframe(table, hide_index=True, use_container_width=True,
                  column_config={"Prediksi (knot)":st.column_config.NumberColumn(format="%.2f")})
     download(table, "prakiraan_angin.csv", key)
+
+def utc_line_chart(frame, x_title, y_title, colors=None):
+    """Render timestamps in the METAR time zone UTC, regardless of browser time zone."""
+    data = frame.copy()
+    series = list(data.columns)
+    data.insert(0, "Waktu", pd.to_datetime(data.index, utc=True).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    data = data.melt(id_vars="Waktu", var_name="Seri", value_name="Kecepatan")
+    data["Waktu_UTC"] = data["Waktu"].str.replace("T"," ",regex=False).str.replace("Z"," UTC",regex=False)
+    scale = alt.Scale(domain=series, range=colors) if colors and len(colors)==len(series) else alt.Scale(domain=series)
+    alt.data_transformers.disable_max_rows()
+    chart = alt.Chart(data).mark_line().encode(
+        x=alt.X("Waktu:T", title=x_title, scale=alt.Scale(type="utc"), axis=alt.Axis(format="%d %b %H:%M", labelOverlap=True)),
+        y=alt.Y("Kecepatan:Q", title=y_title, scale=alt.Scale(zero=True)),
+        color=alt.Color("Seri:N", scale=scale, legend=alt.Legend(title=None, orient="bottom") if len(series)>1 else None),
+        tooltip=[alt.Tooltip("Waktu_UTC:N", title="Waktu (UTC)"),"Seri:N",alt.Tooltip("Kecepatan:Q", format=".2f")],
+    )
+    st.altair_chart(chart, use_container_width=True)
 
 def plot_forecast(df, historical=None, origin=None):
     if df is None or df.empty: return
@@ -203,25 +236,23 @@ def plot_forecast(df, historical=None, origin=None):
         p = known.join(p,how="outer").sort_index()
         if "Prakiraan" in p and origin in known.index and pd.notna(known.loc[origin,"Pengamatan"]):
             p.loc[origin,"Prakiraan"] = known.loc[origin,"Pengamatan"]
-        st.line_chart(p, x_label="Waktu (arsip)", y_label="Kecepatan angin (knot)", color=["#0b667e","#16a69a"] if len(p.columns)==2 else None)
+        utc_line_chart(p, "Waktu pengamatan / prediksi (UTC)", "Kecepatan angin (knot)", ["#0b667e","#16a69a"] if len(p.columns)==2 else None)
     else:
-        st.line_chart(p, x_label="Waktu (arsip)", y_label="Kecepatan angin (knot)",
-                      color=["#0c92a4"] if len(p.columns)==1 else None)
+        utc_line_chart(p, "Waktu prediksi (UTC)", "Kecepatan angin (knot)", ["#0c92a4"] if len(p.columns)==1 else None)
 
 def hero(row, origin):
     speed = row.get("target_aktual_kt", np.nan) if row is not None else np.nan
     date = fmt_date(row.timestamp) if row is not None else "Belum tersedia"
     speed_text = fmt_num(speed, 0) if pd.notna(speed) else "—"
-    dir_text = direction(row)
+    dir_text, compass_text = direction(row)
     gust_text = gust(row)
     st.markdown(f'''<div class="wc-hero"><div class="wc-hero-inner">
-      <div class="wc-archive">ARSIP PENELITIAN · BUKAN REAL-TIME</div>
-      <div class="wc-location">✈ &nbsp;Bandara Internasional Juanda · WARR</div>
-      <h2>Prakiraan angin hingga dua jam ke depan</h2>
-      <p>Informasi pengamatan dan perkiraan kecepatan angin berdasarkan model prediksi jangka pendek.</p>
+      <div class="wc-location">Bandara Internasional Juanda · WARR</div>
+      <h2>Prediksi Angin Jangka Pendek</h2>
+      <p>Informasi pengamatan angin dan perkiraan kecepatan angin hingga dua jam ke depan.</p>
       <div class="wc-hero-metrics">
-        <div class="wc-hero-stat"><label>Kecepatan angin teramati</label><strong>{escape(speed_text)}</strong> &nbsp;knot<small>{escape(date)}</small></div>
-        <div class="wc-hero-stat"><label>Arah angin</label><strong class="wc-sm">{escape(dir_text)}</strong><small>Arah asal angin</small></div>
+        <div class="wc-hero-stat"><label>Kecepatan angin teramati</label><strong>{escape(speed_text)}</strong> &nbsp;knot<small>Diamati {escape(date)}</small><small>{escape(fmt_wib(row.timestamp)) if row is not None else ""}</small></div>
+        <div class="wc-hero-stat"><label>Arah asal angin</label><strong>{escape(dir_text)}</strong><small class="wc-compass">{escape(compass_text)}</small><small>Sudut dari utara geografis</small></div>
         <div class="wc-hero-stat"><label>Hembusan angin (gust)</label><strong class="wc-sm">{escape(gust_text)}</strong><small>Hembusan yang tercatat</small></div>
       </div></div></div>''', unsafe_allow_html=True)
 
@@ -234,7 +265,7 @@ def home():
     hero(row, origin)
     st.markdown("### Prakiraan kecepatan angin")
     if f is not None:
-        st.caption(f"Perkiraan dari {fmt_date(origin)} · Model {model} · Satuan knot")
+        st.caption(f"Prediksi berdasarkan pengamatan {fmt_date(origin)} · Model {model} · Satuan knot")
         forecast_cards(f)
         with st.container(border=True):
             st.subheader("Tren kecepatan angin")
@@ -242,7 +273,7 @@ def home():
             st.caption("Grafik memperlihatkan pengamatan 24 jam sebelum waktu prediksi (jika tersedia) dan perkiraan dua jam berikutnya.")
     else:
         st.info("Prakiraan belum bisa ditampilkan. Data hasil penelitian sedang disiapkan.")
-    st.markdown('<div class="wc-callout">Sumber arsip: METAR Juanda dari OGIMET, hasil pengolahan penelitian. Data ini bukan laporan cuaca hari ini dan bukan dasar keputusan operasional penerbangan.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wc-callout">Sumber: METAR Juanda (OGIMET). Data pengamatan historis; pembaruan METAR otomatis belum tersedia. Informasi ini bukan dasar keputusan operasional penerbangan.</div>', unsafe_allow_html=True)
 
 @st.cache_data(show_spinner=False, max_entries=5)
 def prepare_data(blob, meta):
@@ -265,7 +296,7 @@ def inference():
     elif mode == "Unggah data yang sudah disiapkan":
         uploaded = st.file_uploader("Pilih CSV yang telah melalui preprocessing penelitian",type=["csv"])
         if uploaded: blob=uploaded.getvalue()
-        st.caption("Data METAR mentah belum dapat digunakan langsung. Format, normalisasi, dan urutan fitur harus sama dengan penelitian.")
+        st.caption("Data METAR mentah belum dapat digunakan langsung. Format, normalisasi, urutan fitur, dan zona waktu UTC harus sama dengan penelitian.")
     else:
         st.info("Data penelitian belum tersedia.")
     if blob is None: return
@@ -279,12 +310,12 @@ def inference():
         return
     digest=hashlib.sha256(blob).hexdigest()
     dates=sorted({df.timestamp.iloc[i].date() for i in valid})
-    day=st.date_input("Tanggal pengamatan",dates[-1],min_value=dates[0],max_value=dates[-1],key="calc_day_"+digest)
+    day=st.date_input("Tanggal pengamatan (UTC)",dates[-1],min_value=dates[0],max_value=dates[-1],key="calc_day_"+digest)
     indices=[i for i in valid if df.timestamp.iloc[i].date()==day]
     if not indices:
         st.warning("Tidak ada pengamatan yang memenuhi syarat pada tanggal ini.")
         return
-    i=st.selectbox("Waktu pengamatan",indices,index=len(indices)-1,format_func=lambda k:df.timestamp.iloc[k].strftime("%H:%M"))
+    i=st.selectbox("Waktu pengamatan (UTC)",indices,index=len(indices)-1,format_func=lambda k:df.timestamp.iloc[k].strftime("%H:%M"))
     when=df.timestamp.iloc[i]
     models=[lock["Selected_Model"]]
     with st.expander("Pilihan model lanjutan"):
@@ -317,71 +348,233 @@ def forecast_history(model):
         df[col]=pd.to_datetime(df[col],errors="coerce")
     return df.dropna(subset=["Waktu_Prediksi","Waktu_Target"])
 
-def visualization():
-    st.title("Visualisasi Data")
-    st.caption("Jelajahi riwayat pengamatan dan prakiraan kecepatan angin.")
-    mode=st.radio("Tampilan",["Riwayat angin","Prakiraan menurut tanggal","Hitung prediksi"],horizontal=True,key="visual_mode")
-    if mode=="Riwayat angin":
-        split=st.selectbox("Periode",["test","validation","train"],format_func=lambda x:{"test":"Pengujian","validation":"Validasi","train":"Pelatihan"}[x])
-        df=data_file(split)
-        if df is None or df.empty:
-            st.info("Riwayat pengamatan untuk periode ini belum tersedia.");return
-        lo,hi=df.timestamp.min().date(),df.timestamp.max().date()
-        span=st.date_input("Rentang tanggal",(max(lo,hi-pd.Timedelta(days=7)),hi),min_value=lo,max_value=hi,key="obs_"+split)
-        if len(span)!=2: return
-        selected=df[(df.timestamp.dt.date>=span[0])&(df.timestamp.dt.date<=span[1])][["timestamp","target_aktual_kt"]]
-        if selected.empty:st.info("Tidak ada pengamatan pada periode ini.");return
-        observed=selected.target_aktual_kt.dropna()
-        cols=st.columns(3)
-        cols[0].metric("Rata-rata",fmt_num(observed.mean())+" kt")
-        cols[1].metric("Tertinggi",fmt_num(observed.max())+" kt")
-        cols[2].metric("Pengamatan tersedia",str(len(observed)))
-        st.line_chart(selected.set_index("timestamp").rename(columns={"target_aktual_kt":"Kecepatan angin"}),color="#0d91a3",y_label="Kecepatan angin (knot)",x_label="Waktu pengamatan")
-        table=selected.rename(columns={"timestamp":"Waktu","target_aktual_kt":"Kecepatan angin (knot)"})
+@st.cache_data(show_spinner=False, max_entries=24)
+def _observation_bounds(path, mtime):
+    t = pd.to_datetime(pd.read_csv(path, usecols=["timestamp"]).timestamp, errors="coerce").dropna()
+    return (t.min(), t.max()) if len(t) else None
+
+def observation_periods():
+    periods = []
+    for split in ("test", "validation", "train"):
+        path = A / "data" / f"{split}_scaled.csv"
+        if path.is_file():
+            bounds = _observation_bounds(str(path), path.stat().st_mtime_ns)
+            if bounds:
+                periods.append((split, *bounds))
+    return periods
+
+def daily_observations(day, periods):
+    parts = []
+    for split, start, end in periods:
+        if start.date() <= day <= end.date():
+            df = data_file(split)
+            if df is not None and "target_aktual_kt" in df:
+                part = df.loc[df.timestamp.dt.date == day, ["timestamp", "target_aktual_kt"]]
+                parts.append(part)
+    if not parts:
+        return pd.DataFrame(columns=["timestamp", "target_aktual_kt"])
+    return pd.concat(parts, ignore_index=True).drop_duplicates("timestamp").sort_values("timestamp")
+
+def stored_forecasts(model):
+    archive = forecast_history(model)
+    final = forecast_frame(model)
+    parts = [df for df in (archive, final) if df is not None and not df.empty]
+    if not parts:
+        return pd.DataFrame(columns=["Model", "Waktu_Prediksi", "Waktu_Target", "Horizon_menit", "Prediksi_kt", "Aktual_kt"])
+    df = pd.concat(parts, ignore_index=True)
+    df["Model"] = model
+    if "Aktual_kt" not in df:
+        df["Aktual_kt"] = np.nan
+    df["Horizon_menit"] = pd.to_numeric(df.Horizon_menit, errors="coerce")
+    df["Prediksi_kt"] = pd.to_numeric(df.Prediksi_kt, errors="coerce")
+    df["Aktual_kt"] = pd.to_numeric(df.Aktual_kt, errors="coerce")
+    df = df.loc[df.Horizon_menit.isin(HORIZONS) & np.isfinite(df.Prediksi_kt) &
+                ((df.Waktu_Target - df.Waktu_Prediksi).dt.total_seconds() == df.Horizon_menit * 60)]
+    df = df.drop_duplicates(["Waktu_Prediksi", "Horizon_menit"], keep="first")
+    count = df.groupby("Waktu_Prediksi").Horizon_menit.nunique()
+    return df[df.Waktu_Prediksi.isin(count[count == len(HORIZONS)].index)].sort_values(["Waktu_Prediksi", "Horizon_menit"])
+
+def select_forecast_day(periods, archive, key):
+    latest = max([end for _, _, end in periods] + ([] if archive.empty else [archive.Waktu_Prediksi.max()]), default=None)
+    earliest = min([start for _, start, _ in periods] + ([] if archive.empty else [archive.Waktu_Prediksi.min()]), default=None)
+    if latest is None:
+        st.info("Data pengamatan dan prediksi belum tersedia.")
+        return None, None
+    max_day = max(latest.date() + pd.Timedelta(days=1), pd.Timestamp.now(tz="UTC").date())
+    col1, col2 = st.columns([1.3, 1])
+    with col1:
+        day = st.date_input("Tanggal pengamatan (UTC)", latest.date(), min_value=earliest.date(),
+                            max_value=max_day, format="DD/MM/YYYY", key=key+"_day")
+    daily = daily_observations(day, periods)
+    observed = daily.loc[daily.target_aktual_kt.notna(), "timestamp"]
+    saved = archive.loc[archive.Waktu_Prediksi.dt.date==day, "Waktu_Prediksi"] if not archive.empty else pd.Series([], dtype="datetime64[ns]")
+    available = pd.concat([observed, saved], ignore_index=True).dropna()
+    slots = pd.date_range(pd.Timestamp(day), periods=48, freq="30min")
+    last = available.max() if not available.empty else None
+    initial = slots.get_indexer([last], method="pad")[0] if last is not None else 0
+    with col2:
+        origin = st.selectbox("Jam pengamatan (UTC)", list(slots), index=max(0,int(initial)),
+                              format_func=lambda t: f"{t:%H:%M} UTC · {fmt_wib(t)}",
+                              key=key+"_time_"+str(day))
+    return pd.Timestamp(origin), latest
+
+def prediction_chart(frame):
+    f = frame.copy().sort_values("Horizon_menit")
+    f["Waktu_UTC"] = f.Waktu_Target.map(lambda t: pd.Timestamp(t).strftime("%H:%M"))
+    if f.Waktu_Target.dt.date.nunique()>1:
+        f["Waktu_UTC"] = f.Waktu_Target.dt.strftime("%d/%m %H:%M")
+    f["Waktu_WIB"] = f.Waktu_Target.map(fmt_wib)
+    cols={"Prediksi_kt":"Prediksi"}
+    if "Aktual_kt" in f and f.Aktual_kt.notna().any():
+        cols["Aktual_kt"]="Pengamatan aktual"
+    data = f.rename(columns=cols).melt(id_vars=["Waktu_UTC","Waktu_WIB","Horizon_menit"],
+                                           value_vars=list(cols.values()), var_name="Seri", value_name="Kecepatan")
+    data = data.dropna(subset=["Kecepatan"])
+    labels = f.Waktu_UTC.tolist()
+    base = alt.Chart(data).encode(
+        x=alt.X("Waktu_UTC:N", sort=labels, title="Waktu prediksi (UTC)", axis=alt.Axis(labelAngle=0, labelPadding=9)),
+        y=alt.Y("Kecepatan:Q", title="Kecepatan angin (knot)", scale=alt.Scale(zero=True)),
+        color=alt.Color("Seri:N", scale=alt.Scale(domain=list(cols.values()),range=["#0b939e","#e4a23d"][:len(cols)]),
+                        legend=alt.Legend(title=None, orient="top", symbolStrokeWidth=3)),
+        tooltip=[alt.Tooltip("Waktu_UTC:N",title="Jam UTC"),alt.Tooltip("Waktu_WIB:N",title="Waktu WIB"),
+                 alt.Tooltip("Horizon_menit:Q",title="Menit ke depan"),"Seri:N",
+                 alt.Tooltip("Kecepatan:Q",title="Kecepatan (knot)",format=".2f")]
+    )
+    chart = (base.mark_line(strokeWidth=3.5, point=alt.OverlayMarkDef(size=92,filled=True)) +
+             base.transform_filter(alt.datum.Seri=="Prediksi").mark_text(dy=-15,fontSize=13,fontWeight=700)
+             .encode(text=alt.Text("Kecepatan:Q",format=".2f"))).properties(height=255)
+    st.altair_chart(chart, use_container_width=True)
+
+def fill_known_actuals(frame, periods):
+    f=frame.copy()
+    obs=[]
+    for day in f.Waktu_Target.dt.date.unique():
+        obs.append(daily_observations(day,periods))
+    obs=pd.concat(obs,ignore_index=True).drop_duplicates("timestamp").set_index("timestamp")["target_aktual_kt"] if obs else pd.Series(dtype=float)
+    actual=f.Waktu_Target.map(obs)
+    if "Aktual_kt" not in f:
+        f["Aktual_kt"]=actual
+    else:
+        f["Aktual_kt"]=f.Aktual_kt.fillna(actual)
+    return f
+
+def calculate_for_origin(origin, model, periods):
+    """Calculate only when a real, causal, complete input window exists."""
+    matching = [split for split,start,end in periods if start<=origin<=end]
+    if not matching:
+        raise ValueError("Tidak ada data pengamatan untuk waktu tersebut.")
+    meta,_,_=read_contract(A)
+    for split in matching:
+        df,x,valid=prepare_data((A/"data"/f"{split}_scaled.csv").read_bytes(),meta)
+        indices=df.index[df.timestamp==origin].tolist()
+        if indices and indices[0] in valid:
+            return predict(A,make_window(x,indices[0]),origin,[model])
+    raise ValueError("Jendela input 48 pengamatan berurutan yang memenuhi persyaratan belum tersedia.")
+
+def forecast_by_time(periods):
+    selected=locked_model()
+    if not selected:
+        st.info("Model terpilih belum tersedia.");return
+    model=selected
+    with st.expander("Pilih model (opsional)"):
+        model=st.selectbox("Model prediksi",list(MODELS),index=MODELS.index(selected),key="visual_model",
+                           format_func=lambda m:f"{m} · Model terpilih" if m==selected else m)
+    archive=stored_forecasts(model)
+    origin, latest=select_forecast_day(periods,archive,"v23_forecast")
+    if origin is None:return
+    st.caption("Tanggal dan jam mengikuti UTC (waktu METAR). Waktu lokal Juanda ditampilkan dalam WIB.")
+    st.markdown("### Prediksi kecepatan angin")
+    st.caption(f"Pengamatan acuan: {fmt_date(origin)} ({fmt_wib(origin)}) · Model {model}")
+    f=archive.loc[archive.Waktu_Prediksi==origin].copy()
+    sig=(str(origin),model)
+    stored=st.session_state.get("v23_computed")
+    if f.empty and stored and stored[0]==sig:
+        f=stored[1].copy()
+    if f.empty:
+        if origin>latest:
+            st.warning(f"Pengamatan pada {fmt_date(origin)} belum tersedia. Data terakhir: {fmt_date(latest)}. Prediksi hanya dapat dihitung hingga 120 menit dari waktu pengamatan yang tersedia.")
+            return
+        matching=[split for split,start,end in periods if start<=origin<=end]
+        if not matching:
+            st.info("Tidak ada data pengamatan atau prediksi tersimpan pada waktu yang dipilih.")
+            return
+        st.info("Prediksi untuk waktu ini belum tersimpan. Gunakan model terlatih untuk menghitung prediksi dari data yang tersedia.")
+        if st.button("Hitung prediksi",type="primary",key="v23_calc"):
+            try:
+                with st.spinner("Menghitung prediksi…"):
+                    f=calculate_for_origin(origin,model,periods)
+                st.session_state["v23_computed"]=(sig,f)
+            except Exception as exc:
+                st.error("Prediksi belum dapat dihitung. Data input atau paket model belum memenuhi persyaratan.")
+                with st.expander("Detail teknis"):
+                    st.code(str(exc))
+                return
+        if f.empty:return
+    f=fill_known_actuals(f,periods)
+    with st.container(border=True):
+        prediction_chart(f)
+        if f.Aktual_kt.notna().any():
+            st.caption("Garis prediksi dibandingkan dengan pengamatan aktual pada waktu target yang sama.")
+        else:
+            st.caption("Hanya hasil prediksi ditampilkan karena pengamatan aktual pada waktu target belum tersedia.")
+    forecast_cards(f)
+    with st.expander("Rincian dan unduh hasil prediksi"):
+        forecast_table(f,"forecast_by_time")
+
+def history_by_day(periods):
+    if not periods:
+        st.info("Riwayat pengamatan belum tersedia.");return
+    lo=min(start for _,start,_ in periods)
+    hi=max(end for _,_,end in periods)
+    st.caption(f"Pengamatan tersedia hingga {fmt_date(hi)}.")
+    day=st.date_input("Tanggal pengamatan (UTC)",hi.date(),min_value=lo.date(),
+                      max_value=max(hi.date(),pd.Timestamp.now(tz="UTC").date()),format="DD/MM/YYYY",key="v23_obs_day")
+    daily=daily_observations(day,periods)
+    if daily.empty:
+        st.info("Tidak ada data pengamatan pada tanggal ini.");return
+    observed=daily.target_aktual_kt.dropna()
+    cols=st.columns(3)
+    cols[0].metric("Rata-rata",fmt_num(observed.mean())+" kt")
+    cols[1].metric("Tertinggi",fmt_num(observed.max())+" kt")
+    cols[2].metric("Pengamatan tersedia",str(len(observed)))
+    st.markdown("### Kecepatan angin teramati")
+    utc_line_chart(daily.set_index("timestamp").rename(columns={"target_aktual_kt":"Kecepatan angin"}),
+                   "Waktu pengamatan (UTC)","Kecepatan angin (knot)",["#0d91a3"])
+    with st.expander("Rincian pengamatan"):
+        table=daily.rename(columns={"timestamp":"Waktu (UTC)","target_aktual_kt":"Kecepatan angin (knot)"})
         st.dataframe(table,hide_index=True,use_container_width=True)
         download(table,"riwayat_angin.csv","obsdl")
-    elif mode=="Prakiraan menurut tanggal":
-        model=locked_model()
-        if not model: st.info("Model terpilih belum tersedia.");return
-        st.caption("Model otomatis: "+model+". Hasil berasal dari arsip pengujian, bukan prakiraan saat ini.")
-        df=forecast_history(model)
-        final=forecast_frame(model)
-        if df is None:
-            if final is not None:
-                forecast_cards(final);plot_forecast(final);forecast_table(final,"stored_final")
-            else:st.info("Arsip prakiraan belum tersedia.")
-            return
-        complete=df.groupby("Waktu_Prediksi").Horizon_menit.agg(lambda x:len(x)==4 and set(x)==set(HORIZONS))
-        origins=complete.index[complete]
-        if final is not None:
-            df=pd.concat([df,final],ignore_index=True).drop_duplicates(["Waktu_Prediksi","Horizon_menit"],keep="last")
-            origins=origins.union(pd.DatetimeIndex(final.Waktu_Prediksi.unique()))
-        if not len(origins): st.info("Belum ada prakiraan empat waktu yang lengkap.");return
-        day=st.date_input("Tanggal pengamatan",origins[-1].date(),min_value=origins[0].date(),max_value=origins[-1].date(),key="archive_day")
-        slots=[t for t in origins if t.date()==day]
-        if not slots: st.info("Tidak ada prakiraan pada tanggal ini.");return
-        origin=st.selectbox("Waktu pengamatan",slots,index=len(slots)-1,format_func=lambda t:t.strftime("%H:%M"))
-        f=df[df.Waktu_Prediksi==origin].copy()
-        f["Model"]=model
-        forecast_cards(f)
-        with st.container(border=True): plot_forecast(f,data_file(),origin)
-        forecast_table(f,"stored_select")
+
+def visualization():
+    st.title("Visualisasi Data")
+    st.caption("Pilih tanggal dan jam pengamatan untuk melihat prediksi angin hingga dua jam ke depan.")
+    periods=observation_periods()
+    mode=st.radio("Tampilan",["Prediksi angin","Riwayat pengamatan","Perhitungan lanjutan"],
+                  horizontal=True,key="visual_mode",label_visibility="collapsed")
+    if mode=="Prediksi angin":
+        forecast_by_time(periods)
+    elif mode=="Riwayat pengamatan":
+        history_by_day(periods)
     else:
         inference()
 
 def indicators():
     st.title("Indikator Kondisi Angin")
-    st.caption("Kategori informasi kecepatan angin berdasarkan rancangan penelitian.")
+    st.caption("Kategori kecepatan angin berdasarkan rancangan penelitian, dengan rujukan kriteria cuaca ekstrem BMKG.")
     model=locked_model(); f=forecast_frame(model)
     if f is not None:
-        st.write("Prakiraan arsip dari **"+fmt_date(f.Waktu_Prediksi.iloc[0])+"**")
+        st.write("Prediksi berdasarkan pengamatan **"+fmt_date(f.Waktu_Prediksi.iloc[0])+"**")
         forecast_cards(f)
     for name, bounds, color, message in [
-        ("Normal","Kurang dari 15 knot","#10806a","Kecepatan angin berada dalam kategori normal. Tetap perhatikan pembaruan informasi cuaca."),
-        ("Perlu perhatian","15 hingga kurang dari 25 knot","#9b6108","Perhatikan perubahan kondisi angin dan pantau informasi cuaca resmi."),
-        ("Tinggi","25 knot atau lebih","#bb3546","Pantau peringatan cuaca resmi dan ikuti arahan otoritas setempat.")]:
+        ("Normal","Kurang dari 15 knot","#10806a","Kecepatan angin berada di bawah batas perhatian yang ditetapkan dalam penelitian."),
+        ("Perlu perhatian","15 hingga kurang dari 25 knot","#9b6108","Perhatikan perubahan kecepatan angin dan pantau informasi cuaca resmi. Batas 15 knot merupakan kategori tambahan penelitian."),
+        ("Tinggi","25 knot atau lebih","#bb3546","Mencapai batas kecepatan angin dalam kriteria cuaca ekstrem pada Laporan Pemantauan BBMKG Wilayah II, Februari 2023. Pantau peringatan cuaca resmi.")]:
         st.markdown(f'<div class="wc-rule" style="--accent:{color}"><b>{name} · {bounds}</b>{message}</div>',unsafe_allow_html=True)
-    st.info("Kategori ini merupakan indikator penelitian, bukan klasifikasi risiko penerbangan atau instruksi keselamatan. Hasil prakiraan tidak boleh digunakan sebagai dasar tunggal keputusan operasional.")
+    st.markdown("**Dasar penetapan kategori**")
+    st.write("Batas 25 knot mengacu pada Laporan Pemantauan BBMKG Wilayah II (Februari 2023), lampiran istilah cuaca ekstrem. Batas 15 knot dan tiga label di atas adalah rancangan indikator WindCast, bukan tingkatan peringatan dini resmi BMKG.")
+    st.markdown("[Laporan Pemantauan BBMKG Wilayah II, Februari 2023 (referensi 37 proposal)](https://bbmkg2.bmkg.go.id/wp-content/uploads/2023/07/3.-Laptau-Feb-2023-FIX.pdf#page=53)")
+    st.markdown("[Peraturan BMKG Nomor 9 Tahun 2022 tentang Penyediaan dan Penyebarluasan Peringatan Dini Cuaca Ekstrem](https://jdih.bmkg.go.id/dokumen/detail/4197)")
+    st.caption("Indikator ini bukan peringatan resmi BMKG dan tidak boleh digunakan sebagai dasar tunggal keputusan operasional penerbangan.")
 
 def comparison():
     st.subheader("Perbandingan performa model")
@@ -429,7 +622,7 @@ def historical():
     df=pd.concat(frames,ignore_index=True)
     if df.empty:return
     lo,hi=df.Waktu_Target.min().date(),df.Waktu_Target.max().date()
-    span=st.date_input("Rentang tanggal",(max(lo,hi-pd.Timedelta(days=14)),hi),min_value=lo,max_value=hi,key="his_dates_"+split)
+    span=st.date_input("Rentang tanggal (UTC)",(max(lo,hi-pd.Timedelta(days=14)),hi),min_value=lo,max_value=hi,key="his_dates_"+split)
     if len(span)!=2:return
     df=df[(df.Waktu_Target.dt.date>=span[0])&(df.Waktu_Target.dt.date<=span[1])]
     if df.empty:st.info("Tidak ada data untuk tanggal tersebut.");return
@@ -438,7 +631,7 @@ def historical():
         st.error("Nilai pengamatan antar model tidak konsisten.");return
     p=df.pivot(index="Waktu_Target",columns="Model",values="Prediksi_kt")
     p.insert(0,"Pengamatan",actual["min"])
-    st.line_chart(p,y_label="Kecepatan angin (knot)",x_label="Waktu pengamatan")
+    utc_line_chart(p,"Waktu pengamatan (UTC)","Kecepatan angin (knot)")
     st.dataframe(df,hide_index=True,use_container_width=True)
     download(df,"aktual_prediksi.csv","his_dl")
 
@@ -523,7 +716,7 @@ def about():
         st.write("Model membaca 48 pengamatan berurutan dengan interval 30 menit, mengolah fitur meteorologi, dan menghasilkan empat perkiraan. Model terpilih ditentukan berdasarkan RMSE rata-rata terendah pada data validasi; data pengujian hanya digunakan untuk evaluasi akhir.")
         st.write("Delapan konfigurasi yang dievaluasi: "+", ".join(MODELS)+".")
         st.subheader("Ketersediaan data")
-        st.write("Versi ini menggunakan arsip penelitian dan dapat menghitung perkiraan dari data yang sudah diproses. Pengambilan METAR terbaru dan penerapan preprocessing otomatis belum diaktifkan. Semua waktu mengikuti pencatatan dataset asli.")
+        st.write("Versi ini menggunakan data pengamatan historis dan dapat menghitung prediksi dari data yang sudah diproses. Pengambilan METAR terbaru dan preprocessing otomatis belum diaktifkan. Waktu utama mengikuti pencatatan METAR dalam UTC; waktu lokal Surabaya (WIB) adalah UTC + 7 jam. Kartu prediksi menampilkan kedua zona waktu tanpa mengubah data atau horizon model.")
         st.caption("WindCast adalah luaran penelitian, bukan layanan resmi meteorologi atau navigasi penerbangan.")
     else:
         page=st.selectbox("Bagian hasil penelitian",["Perbandingan model","Pengamatan vs prediksi","Konfigurasi & pelatihan","Analisis lanjutan"],key="research_page")
@@ -531,13 +724,18 @@ def about():
 
 with st.sidebar:
     st.markdown('<div class="wc-brand"><span class="wc-logo">≋</span><div><b>WindCast</b><small>WIND FORECAST</small></div></div>',unsafe_allow_html=True)
-    pages={"Beranda":"⌂  Beranda","Visualisasi Data":"▥  Visualisasi Data","Indikator Kondisi Angin":"◉  Kondisi Angin","Tentang Sistem":"ⓘ  Tentang Sistem"}
-    page=st.radio("Navigasi",tuple(pages),format_func=lambda x:pages[x],label_visibility="collapsed",key="navigation")
+    pages={"Beranda":"Beranda","Visualisasi Data":"Visualisasi Data","Indikator Kondisi Angin":"Kondisi Angin","Tentang Sistem":"Tentang Sistem"}
+    if st.session_state.get("wc_page") not in pages:
+        st.session_state["wc_page"] = "Beranda"
+    for nav, label in pages.items():
+        st.button(label, key="wc_nav_" + nav, type="primary" if st.session_state["wc_page"] == nav else "secondary",
+                  use_container_width=True, on_click=lambda target=nav: st.session_state.update({"wc_page":target}))
+    page=st.session_state["wc_page"]
     st.divider()
-    st.caption("ARSIP PENELITIAN")
     st.markdown("**Stasiun Juanda (WARR)**")
     st.caption("METAR · OGIMET")
     st.caption("Prakiraan jangka pendek • 30–120 menit")
+    st.caption("UTC = waktu METAR · WIB = UTC + 7 jam")
 
 try:
     {"Beranda":home,"Visualisasi Data":visualization,"Indikator Kondisi Angin":indicators,"Tentang Sistem":about}[page]()
