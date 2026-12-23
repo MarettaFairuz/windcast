@@ -1,4 +1,4 @@
-"""WindCast 2.7 — antarmuka publik dan ruang penelitian.
+"""WindCast 2.9 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -318,9 +318,12 @@ def home():
 def prepare_data(blob, meta):
     return ready_windows(pd.read_csv(BytesIO(blob)),meta)
 
-def model_parameter_table(cfg):
+def units_label(model):
+    return "BiLSTM units (per arah)" if model.endswith("BiLSTM") else "LSTM units"
+
+def model_parameter_table(cfg, model):
     rows=[]
-    for name,key in [("LSTM units","units"),("Learning rate","learning_rate"),("Dropout","dropout_rate"),
+    for name,key in [(units_label(model),"units"),("Learning rate","learning_rate"),("Dropout","dropout_rate"),
                      ("Batch size","batch_size"),("Epochs maksimum","epochs"),("Patience","patience"),("Seed","seed")]:
         value=cfg.get(key,cfg.get(key.capitalize()))
         if value is not None:
@@ -429,7 +432,7 @@ def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=Non
 
 def manual_experiment(df,x,valid,meta,vm,preset,cfg,digest,study_configs):
     st.subheader("Hyperparameter pelatihan")
-    st.caption("Pilih nilai yang digunakan pada penelitian. Kombinasi baru dilatih sebagai eksperimen terpisah.")
+    st.caption(f"Model: {preset} · Pilih parameter, lalu latih model baru sebagai eksperimen terpisah.")
     key="hp_26_"+preset
     defaults={k:cfg[k] for k in ("units","learning_rate","dropout_rate","batch_size")}
     # Discrete search space verified in the original GA notebooks (3A, 3B, 4A, 4B).
@@ -439,17 +442,18 @@ def manual_experiment(df,x,valid,meta,vm,preset,cfg,digest,study_configs):
     lr_choices=sorted({float(d["learning_rate"]) for d in study_configs})
     dropout_choices=sorted({float(d["dropout_rate"]) for d in study_configs})
     c=st.columns(2)
-    units=c[0].selectbox("LSTM units",unit_choices,index=unit_choices.index(int(defaults["units"])),key=key+"_u")
+    units=c[0].selectbox(units_label(preset),unit_choices,index=unit_choices.index(int(defaults["units"])),key=key+"_u",
+                         help=("Jumlah unit LSTM pada setiap arah. Contoh: 64 unit maju dan 64 unit mundur." if preset.endswith("BiLSTM") else "Jumlah unit pada lapisan LSTM untuk mempelajari pola data dari waktu ke waktu."))
     lr=c[1].selectbox("Learning rate",lr_choices,index=lr_choices.index(float(defaults["learning_rate"])),
                       format_func=lambda v:f"{v:.10f}".rstrip("0").rstrip("."),key=key+"_lr",
-                      help="Nilai baseline dan kandidat terbaik GA yang tercatat dalam konfigurasi final.")
+                      help="Besarnya langkah pembaruan bobot saat pelatihan. Pilihan berasal dari baseline dan kandidat terbaik GA.")
     dropout=c[0].selectbox("Dropout",dropout_choices,index=dropout_choices.index(float(defaults["dropout_rate"])),
                            format_func=lambda v:f"{v:.10f}".rstrip("0").rstrip("."),key=key+"_drop",
-                           help="Nilai baseline dan kandidat terbaik GA yang tercatat dalam konfigurasi final.")
-    batch=c[1].selectbox("Batch size",batch_sizes,index=batch_sizes.index(int(defaults["batch_size"])),key=key+"_bs")
-    epochs=c[0].selectbox("Epochs maksimum",[30],key=key+"_ep",help="Nilai tetap sesuai notebook penelitian.")
-    patience=c[1].selectbox("Early stopping (patience)",[10],key=key+"_pa",help="Nilai tetap sesuai notebook penelitian.")
-    seed=c[0].selectbox("Seed",[42],key=key+"_seed",help="Seed konfigurasi final yang digunakan WindCast.")
+                           help="Proporsi keluaran unit yang dinonaktifkan secara acak saat pelatihan untuk membantu mengurangi overfitting. Contoh: 0,2 = 20%.")
+    batch=c[1].selectbox("Batch size",batch_sizes,index=batch_sizes.index(int(defaults["batch_size"])),key=key+"_bs",help="Jumlah sekuens yang diproses dalam satu pembaruan bobot model.")
+    epochs=c[0].selectbox("Epochs maksimum",[30],key=key+"_ep",help="Batas jumlah putaran pelatihan melalui data latih. Maksimum 30 sesuai notebook.")
+    patience=c[1].selectbox("Early stopping (patience)",[10],key=key+"_pa",help="Pelatihan berhenti jika loss validasi tidak membaik selama 10 epoch berturut-turut.")
+    seed=c[0].selectbox("Seed",[42],key=key+"_seed",help="Nilai awal pengacakan untuk membantu menjaga keterulangan eksperimen. Seed final: 42.")
     limit=c[1].selectbox("Ukuran sampel eksperimen (GUI)",[256,512,1024,2048],index=1,key=key+"_n",
                          help="Batas sekuens pelatihan untuk server CPU, bukan hyperparameter penelitian. Validasi dan pengujian dipisahkan secara kronologis dari sampel data; bukan evaluasi final.")
     params={"units":int(units),"learning_rate":float(lr),"dropout_rate":float(dropout),"batch_size":int(batch),
@@ -502,7 +506,7 @@ def inference():
     cfg=lock["Models"][model]["Config"]
     if not manual:
         with st.expander("Hyperparameter model final",expanded=True):
-            st.dataframe(model_parameter_table(cfg),hide_index=True,use_container_width=True)
+            st.dataframe(model_parameter_table(cfg,model),hide_index=True,use_container_width=True)
             st.caption("Parameter menggunakan hasil penelitian. Pilih mode eksperimen untuk mengubahnya dan melatih bobot baru.")
     mode=st.radio("Sumber data",["Data penelitian","Unggah CSV"],horizontal=True,key="advanced_source")
     blob=None
