@@ -1,0 +1,51 @@
+{
+    "Skenario": 2,
+    "Nama_Skenario": "VMD-LSTM dan VMD-BiLSTM tanpa GA",
+    "Model": [
+        "VMD-LSTM",
+        "VMD-BiLSTM"
+    ],
+    "VMD": true,
+    "GA": false,
+    "VMD_Config": {
+        "K": 8,
+        "alpha": 500.0,
+        "tau": 0.0,
+        "DC": 0,
+        "init": 1,
+        "tol": 1e-06,
+        "max_iter": 500,
+        "window": 48,
+        "mirror": true
+    },
+    "Status_Konfigurasi_VMD": "Konfigurasi VMD dikunci berdasarkan hasil Sequential Parameter Search.",
+    "Seed": 42,
+    "TensorFlow_Version": "2.21.0",
+    "Input_Shape": [
+        48,
+        32
+    ],
+    "Horizon_Menit": [
+        30,
+        60,
+        90,
+        120
+    ],
+    "Jumlah_Training": 62921,
+    "Jumlah_Validation": 13220,
+    "Kriteria_Checkpoint": "Validation MSE terendah",
+    "Kriteria_Pemilihan_Model": "Rata-rata RMSE validation empat horizon",
+    "Model_Terbaik_Sementara": "VMD-BiLSTM",
+    "Identitas_Dataset": {
+        "metadata_preprocessing.json": "6ee214818b46baa5b59d30c434db541a1a4e08873fa045d016ca3901db419167",
+        "train_sequence.npz": "e3813aace32caeb7b8c71738ee957e5f98ea339cbf281f809cb7b66fe94d1f8c",
+        "validation_sequence.npz": "af6ee0820f5e86be8abd51b2b173273f815c141a95b8aef96dd59c1828f35ca1",
+        "test_sequence.npz": "3264ef7aaf4dfd5946b338a4b4da4727eaa6e1254e246ac146d61ba0dfe62726"
+    },
+    "Identitas_CSV": {
+        "train": "f4d9a2ffa8a92927a3d0754a17a88277bccff91585c9e1e367c3a3d73df506fd",
+        "validation": "d6cb5a13cd1d5f6e541c9d07c1aecda273fcb68d91d06370978bfb9cf43ec82b",
+        "test": "bb91df0ba10b31d15706444d896fcc625215b129416b66ac1ff65a2f0a7a52eb"
+    },
+    "Testing_Selesai": false
+}

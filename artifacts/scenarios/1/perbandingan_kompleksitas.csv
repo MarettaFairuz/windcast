@@ -1,0 +1,3 @@
+Model,Epoch_berjalan,Epoch_terbaik,Validation_loss_terbaik,Durasi_training_detik,Jumlah_parameter,Durasi_training_menit
+LSTM,30,27,0.004055775236338377,772.1144114839999,23300,12.868573524733332
+BiLSTM,17,7,0.004256047774106264,520.977594753,46596,8.682959912549999

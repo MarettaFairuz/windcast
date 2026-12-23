@@ -1,0 +1,4 @@
+Dataset,Jumlah Sequence,Shape X,Shape y,NaN X,NaN y,Infinity X,Infinity y
+Training,62921,"(62921, 48, 25)","(62921, 4)",0,0,0,0
+Validation,13220,"(13220, 48, 25)","(13220, 4)",0,0,0,0
+Testing,14242,"(14242, 48, 25)","(14242, 4)",0,0,0,0

@@ -1,0 +1,135 @@
+{
+    "target_model": "kecepatan_angin_kt",
+    "satuan_target": "knot",
+    "fitur_full_model": [
+        "kecepatan_angin_kt",
+        "suhu_C",
+        "titik_embun_C",
+        "tekanan_hPa",
+        "arah_sin",
+        "arah_cos",
+        "arah_variabel",
+        "arah_tenang",
+        "arah_missing",
+        "gust_kt",
+        "gust_terdeteksi",
+        "tinggi_awan_ft",
+        "tinggi_awan_missing",
+        "awan_missing",
+        "observasi_tersedia",
+        "awan_0",
+        "awan_1",
+        "awan_2",
+        "awan_3",
+        "awan_4",
+        "awan_5",
+        "awan_6",
+        "awan_7",
+        "awan_8",
+        "awan_9"
+    ],
+    "fitur_diskalakan": [
+        "kecepatan_angin_kt",
+        "gust_kt",
+        "suhu_C",
+        "titik_embun_C",
+        "tekanan_hPa",
+        "tinggi_awan_ft"
+    ],
+    "fitur_tidak_diskalakan": [
+        "arah_sin",
+        "arah_cos",
+        "arah_variabel",
+        "arah_tenang",
+        "arah_missing",
+        "gust_terdeteksi",
+        "awan_missing",
+        "tinggi_awan_missing",
+        "observasi_tersedia",
+        "awan_0",
+        "awan_1",
+        "awan_2",
+        "awan_3",
+        "awan_4",
+        "awan_5",
+        "awan_6",
+        "awan_7",
+        "awan_8",
+        "awan_9"
+    ],
+    "jumlah_fitur": 25,
+    "normalisasi_input": "zscore",
+    "normalisasi_target": "minmax",
+    "panjang_input": 48,
+    "panjang_output": 4,
+    "interval_menit": 30,
+    "horizon_menit": [
+        30,
+        60,
+        90,
+        120
+    ],
+    "scaler_X": {
+        "method": "zscore",
+        "mean": [
+            5.982620803093482,
+            0.06950691917600206,
+            28.07044742955257,
+            24.09743885722531,
+            1009.070916357655,
+            1931.4944274131165
+        ],
+        "variance": [
+            11.094658068554779,
+            1.6085258062080339,
+            7.665151169317331,
+            3.0657244283712375,
+            3.9244422399519165,
+            181573.92632914454
+        ],
+        "std": [
+            3.330864462651517,
+            1.268276707271735,
+            2.7686009407853147,
+            1.7509210228823109,
+            1.981020504677303,
+            426.11492150492046
+        ],
+        "scale": [
+            3.330864462651517,
+            1.268276707271735,
+            2.7686009407853147,
+            1.7509210228823109,
+            1.981020504677303,
+            426.11492150492046
+        ]
+    },
+    "scaler_y": {
+        "method": "minmax",
+        "data_min": [
+            0.0
+        ],
+        "data_max": [
+            30.0
+        ],
+        "data_range": [
+            30.0
+        ],
+        "scale": [
+            0.03333333333333333
+        ],
+        "min": [
+            -0.0
+        ]
+    },
+    "data_split": {
+        "train": 0.7,
+        "validation": 0.15,
+        "test": 0.15
+    },
+    "jumlah_sequence": {
+        "train": 62921,
+        "validation": 13220,
+        "test": 14242
+    }
+}

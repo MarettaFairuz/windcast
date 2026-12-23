@@ -1,0 +1,19 @@
+{
+    "units": 64,
+    "learning_rate": 0.001,
+    "dropout_rate": 0.2,
+    "batch_size": 64,
+    "epochs": 30,
+    "patience": 10,
+    "input_shape": [
+        48,
+        25
+    ],
+    "output_size": 4,
+    "recurrent_layers": 1,
+    "bilstm_units_per_direction": 64,
+    "optimizer": "Adam",
+    "loss": "MSE",
+    "seed": 42,
+    "shuffle": false
+}

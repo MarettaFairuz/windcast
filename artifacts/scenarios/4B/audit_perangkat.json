@@ -1,0 +1,31 @@
+{
+    "Model": "VMD-GA-BiLSTM",
+    "ID_Eksperimen_Asal": "4f75c779730725f074eb5b92d618fb0401a1923e855986028a433bb639c6efdb",
+    "Perangkat_Asal": {
+        "jenis": "GPU",
+        "device": "/GPU:0",
+        "gpu": [
+            "Tesla T4",
+            "Tesla T4"
+        ],
+        "cpu": "x86_64",
+        "cpu_count": 4,
+        "keras": "3.13.2",
+        "tensorflow": "2.21.0",
+        "deterministik": true
+    },
+    "Perangkat_Sekarang": {
+        "jenis": "CPU",
+        "device": "/CPU:0",
+        "gpu": [],
+        "cpu": "x86_64",
+        "cpu_count": 4,
+        "keras": "3.13.2",
+        "tensorflow": "2.21.0",
+        "deterministik": true
+    },
+    "Dataset_Sama": true,
+    "Konfigurasi_GA_Sama": true,
+    "Identitas_VMD_Sama": true,
+    "Source_Model_Sama": true
+}

@@ -1,0 +1,5 @@
+Dataset,Window,Jumlah_Sequence_Asli,Jumlah_Sequence_Valid,Shape_Sinyal,Sequence_Tersaring
+train,48,62921,62921,"(62921, 48)",0
+train,96,62921,60692,"(60692, 96)",2229
+validation,48,13220,13220,"(13220, 48)",0
+validation,96,13220,12725,"(12725, 96)",495

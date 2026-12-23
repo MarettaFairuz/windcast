@@ -1,0 +1,39 @@
+{
+    "search_space": {
+        "units": [
+            32,
+            64,
+            96,
+            128
+        ],
+        "learning_rate": [
+            0.0001,
+            0.01
+        ],
+        "dropout_rate": [
+            0.0,
+            0.5
+        ],
+        "batch_size": [
+            32,
+            64,
+            128
+        ]
+    },
+    "population_size": 10,
+    "max_generations": 10,
+    "tournament_size": 3,
+    "crossover_rate": 0.8,
+    "mutation_rate": 0.1,
+    "ga_patience": 5,
+    "epochs": 30,
+    "training_patience": 10,
+    "seed": 42,
+    "optimizer": "Adam",
+    "loss": "MSE",
+    "fitness": "Mean RMSE validation 4 horizon",
+    "elitism": 1,
+    "mutation_method": "Random reset",
+    "learning_rate_sampling": "Uniform linear",
+    "shuffle": false
+}

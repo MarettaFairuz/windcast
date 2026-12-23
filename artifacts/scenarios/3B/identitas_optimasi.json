@@ -1,0 +1,59 @@
+{
+    "dataset": {
+        "metadata_preprocessing.json": "6ee214818b46baa5b59d30c434db541a1a4e08873fa045d016ca3901db419167",
+        "train_sequence.npz": "e3813aace32caeb7b8c71738ee957e5f98ea339cbf281f809cb7b66fe94d1f8c",
+        "validation_sequence.npz": "af6ee0820f5e86be8abd51b2b173273f815c141a95b8aef96dd59c1828f35ca1",
+        "test_sequence.npz": "3264ef7aaf4dfd5946b338a4b4da4727eaa6e1254e246ac146d61ba0dfe62726"
+    },
+    "konfigurasi": {
+        "search_space": {
+            "units": [
+                32,
+                64,
+                96,
+                128
+            ],
+            "learning_rate": [
+                0.0001,
+                0.01
+            ],
+            "dropout_rate": [
+                0.0,
+                0.5
+            ],
+            "batch_size": [
+                32,
+                64,
+                128
+            ]
+        },
+        "population_size": 10,
+        "max_generations": 10,
+        "tournament_size": 3,
+        "crossover_rate": 0.8,
+        "mutation_rate": 0.1,
+        "ga_patience": 5,
+        "epochs": 30,
+        "training_patience": 10,
+        "seed": 42,
+        "optimizer": "Adam",
+        "loss": "MSE",
+        "fitness": "1 / (Mean RMSE validation + epsilon)",
+        "elitism": 1,
+        "mutation_method": "Random reset",
+        "learning_rate_sampling": "Uniform linear",
+        "shuffle": false
+    },
+    "input_shape": [
+        48,
+        25
+    ],
+    "tensorflow": "2.21.0",
+    "epsilon_fitness": 1e-08,
+    "source_model": {
+        "lstm_cell.py": "1a4e0e4f746e33cd1c64c0209fb232b288096e6262c140352a9b4ea39f330fb1",
+        "model_lstm.py": "6e920ff57c62578676c59b35c8054a45f0fa0fac1f2797660be0326c3bcc4b3e",
+        "model_bilstm.py": "5039504a2776b1754f4021b9c5b265867033668bd12363816aef660847d05ae8"
+    },
+    "versi_implementasi": "s3_ga_only_v1"
+}
