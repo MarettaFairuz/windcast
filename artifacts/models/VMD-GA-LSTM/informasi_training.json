@@ -1,0 +1,19 @@
+{
+    "Model": "VMD-GA-LSTM",
+    "Epoch_Berjalan": 30,
+    "Epoch_Terbaik": 28,
+    "Jumlah_Parameter": 49924,
+    "Durasi_Detik": 801.7476365629991,
+    "RMSE_Validation": 1.8861682294866728,
+    "Fitness": 0.5301753995561677,
+    "Perangkat": {
+        "jenis": "CPU",
+        "device": "/CPU:0",
+        "gpu": [],
+        "cpu": "x86_64",
+        "cpu_count": 4,
+        "keras": "3.13.2",
+        "tensorflow": "2.21.0",
+        "deterministik": true
+    }
+}

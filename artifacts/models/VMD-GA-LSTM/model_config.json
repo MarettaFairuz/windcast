@@ -1,0 +1,14 @@
+{
+    "Model": "VMD-GA-LSTM",
+    "Arsitektur": "LSTM",
+    "input_shape": [
+        48,
+        32
+    ],
+    "output_size": 4,
+    "units": 96,
+    "learning_rate": 0.0010323557440877304,
+    "dropout_rate": 0.27759902116341234,
+    "batch_size": 128,
+    "Seed": 42
+}
