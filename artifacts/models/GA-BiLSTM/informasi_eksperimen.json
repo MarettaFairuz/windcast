@@ -1,0 +1,92 @@
+{
+    "Skenario": 3,
+    "Nama_Skenario": "Skenario 3B - GA-BiLSTM",
+    "Model": [
+        "GA-BiLSTM"
+    ],
+    "GA": true,
+    "VMD": false,
+    "GA_Config": {
+        "search_space": {
+            "units": [
+                32,
+                64,
+                96,
+                128
+            ],
+            "learning_rate": [
+                0.0001,
+                0.01
+            ],
+            "dropout_rate": [
+                0.0,
+                0.5
+            ],
+            "batch_size": [
+                32,
+                64,
+                128
+            ]
+        },
+        "population_size": 10,
+        "max_generations": 10,
+        "tournament_size": 3,
+        "crossover_rate": 0.8,
+        "mutation_rate": 0.1,
+        "ga_patience": 5,
+        "epochs": 30,
+        "training_patience": 10,
+        "seed": 42,
+        "optimizer": "Adam",
+        "loss": "MSE",
+        "fitness": "1 / (Mean RMSE validation + epsilon)",
+        "elitism": 1,
+        "mutation_method": "Random reset",
+        "learning_rate_sampling": "Uniform linear",
+        "shuffle": false
+    },
+    "Kriteria_Fitness": "1 / (Mean RMSE validation + epsilon)",
+    "Identitas_Dataset": {
+        "metadata_preprocessing.json": "6ee214818b46baa5b59d30c434db541a1a4e08873fa045d016ca3901db419167",
+        "train_sequence.npz": "e3813aace32caeb7b8c71738ee957e5f98ea339cbf281f809cb7b66fe94d1f8c",
+        "validation_sequence.npz": "af6ee0820f5e86be8abd51b2b173273f815c141a95b8aef96dd59c1828f35ca1",
+        "test_sequence.npz": "3264ef7aaf4dfd5946b338a4b4da4727eaa6e1254e246ac146d61ba0dfe62726"
+    },
+    "ID_Eksperimen": "853b1c683a83254ae610a53434feb252279ad695a1450c7e8b445c21ff2a93ed",
+    "Best_Kandidat": {
+        "Kandidat_ID": "5a11d303799964c27d415f2ff17524ed3f6f40b545a00827441672bac5e62d3f",
+        "Arsitektur": "BiLSTM",
+        "Kromosom": {
+            "units": 32,
+            "learning_rate": 0.0010323557440877304,
+            "dropout_rate": 0.48781117581837796,
+            "batch_size": 128
+        },
+        "RMSE_Rata_Rata": 1.886185473286585,
+        "Fitness": 0.5301705526105256,
+        "Epoch_Berjalan": 30,
+        "Epoch_Terbaik": 27,
+        "Jumlah_Parameter": 15108,
+        "Durasi_Detik": 376.89649014200006,
+        "Jumlah_Generasi": 6,
+        "Jumlah_Evaluasi": 60,
+        "Jumlah_Kandidat_Unik": 28,
+        "Optimasi_Selesai": true
+    },
+    "Seed": 42,
+    "TensorFlow_Version": "2.21.0",
+    "Input_Shape": [
+        48,
+        25
+    ],
+    "Horizon_Menit": [
+        30,
+        60,
+        90,
+        120
+    ],
+    "Jumlah_Training": 62921,
+    "Jumlah_Validation": 13220,
+    "Optimasi_Selesai": true,
+    "Testing_Selesai": false
+}
