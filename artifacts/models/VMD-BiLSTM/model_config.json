@@ -1,0 +1,32 @@
+{
+    "units": 64,
+    "learning_rate": 0.001,
+    "dropout_rate": 0.2,
+    "batch_size": 64,
+    "epochs": 30,
+    "patience": 10,
+    "recurrent_layers": 1,
+    "bilstm_units_per_direction": 64,
+    "optimizer": "Adam",
+    "loss": "MSE",
+    "seed": 42,
+    "shuffle": false,
+    "output_size": 4,
+    "input_shape": [
+        48,
+        32
+    ],
+    "model_type": "VMD-BiLSTM",
+    "jumlah_parameter": 50180,
+    "vmd_config": {
+        "K": 8,
+        "alpha": 500.0,
+        "tau": 0.0,
+        "DC": 0,
+        "init": 1,
+        "tol": 1e-06,
+        "max_iter": 500,
+        "window": 48,
+        "mirror": true
+    }
+}

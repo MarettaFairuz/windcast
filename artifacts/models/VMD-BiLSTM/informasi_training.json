@@ -1,0 +1,8 @@
+{
+    "Model": "VMD-BiLSTM",
+    "Epoch_berjalan": 30,
+    "Epoch_terbaik": 30,
+    "Validation_loss_terbaik": 0.004119939636439085,
+    "Durasi_training_detik": 2358.209631799,
+    "Jumlah_parameter": 50180
+}
