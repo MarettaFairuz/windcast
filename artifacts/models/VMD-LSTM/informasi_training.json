@@ -1,0 +1,8 @@
+{
+    "Model": "VMD-LSTM",
+    "Epoch_berjalan": 30,
+    "Epoch_terbaik": 27,
+    "Validation_loss_terbaik": 0.004147613421082497,
+    "Durasi_training_detik": 1514.040340323,
+    "Jumlah_parameter": 25092
+}
