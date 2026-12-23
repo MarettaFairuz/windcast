@@ -1,4 +1,4 @@
-"""WindCast 2.9 — antarmuka publik dan ruang penelitian.
+"""WindCast 3.1 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -15,7 +15,7 @@ from engine import MODELS, HORIZONS, read_contract, read_json, ready_windows, ma
 
 ROOT = Path(__file__).resolve().parent
 A, R = ROOT / "artifacts", ROOT / "artifacts" / "results"
-st.set_page_config(page_title="WindCast | Prediksi Angin Jangka Pendek", page_icon="🌬️", layout="wide",
+st.set_page_config(page_title="WindCast | Prediksi Kecepatan Angin Jangka Pendek", page_icon="🌬️", layout="wide",
                    initial_sidebar_state="expanded")
 
 st.markdown("""<style>
@@ -58,7 +58,7 @@ h1,h2,h3 {font-family:Manrope,system-ui,sans-serif!important;letter-spacing:-.03
 .wc-location{font-size:13px;color:#c5f4f4;font-weight:600;letter-spacing:.04em}
 .wc-hero h2 {font-family:Manrope,system-ui,sans-serif!important;color:#fff!important;font-size:clamp(25px,2.7vw,38px);line-height:1.2;margin:.5rem 0 .6rem;max-width:680px;padding:0}
 .wc-hero p{color:#cbeef5;margin:0;max-width:650px;font-size:14px}
-.wc-hero-metrics{display:grid;grid-template-columns:1.45fr 1fr 1fr;gap:12px;margin-top:24px}
+.wc-hero-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:24px}
 .wc-hero-stat {min-width:0;padding:17px 20px;background:#ffffff13;border:1px solid #ffffff26;border-radius:16px}
 .wc-hero-stat label{color:#c5edef;font-size:12px;display:block;font-weight:600;margin-bottom:5px}
 .wc-hero-stat strong{font-size:clamp(21px,3vw,38px);font-weight:800;line-height:1.2;color:#fff;display:inline-block;letter-spacing:-.05em;overflow-wrap:anywhere}
@@ -84,8 +84,8 @@ h1,h2,h3 {font-family:Manrope,system-ui,sans-serif!important;letter-spacing:-.03
 [data-testid="stVerticalBlockBorderWrapper"] {background:#fff;border-radius:16px}
 [data-testid="stDataFrame"] {border-radius:13px;overflow:hidden}
 .stButton button[kind="primary"] {background:#087e90;border-color:#087e90;color:white;font-weight:700;border-radius:10px}
-@media(max-width:800px){.wc-hero{padding:24px}.wc-hero-metrics{grid-template-columns:1fr 1fr}.wc-hero-stat:first-child{grid-column:span 2}.wc-forecast-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.block-container{padding-top:1.5rem}}
-@media(max-width:440px){.wc-hero{padding:18px}.wc-hero-stat{padding:12px}.wc-forecast-grid{gap:8px}.wc-card{padding:13px}.wc-pill{font-size:10px;padding:4px 8px}}
+@media(max-width:800px){.wc-hero{padding:24px}.wc-hero-metrics{grid-template-columns:1fr 1fr}.wc-forecast-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.block-container{padding-top:1.5rem}}
+@media(max-width:440px){.wc-hero{padding:18px}.wc-hero-metrics{grid-template-columns:1fr}.wc-hero-stat{padding:12px}.wc-forecast-grid{gap:8px}.wc-card{padding:13px}.wc-pill{font-size:10px;padding:4px 8px}}
 </style>""", unsafe_allow_html=True)
 
 MONTHS = ("","Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember")
@@ -232,13 +232,22 @@ def forecast_table(df, key):
     df["Kondisi"] = df.Prediksi_kt.map(lambda x: category(x)[0])
     columns = {"Model":"Model", "Waktu_Prediksi":"Waktu pengamatan (WIB)", "Waktu_Target":"Waktu prediksi (WIB)",
                "Horizon_menit":"Menit ke depan", "Prediksi_kt":"Prediksi (knot)", "Kondisi":"Kondisi"}
-    if "Aktual_kt" in df and df.Aktual_kt.notna().any():
+    if "Aktual_kt" in df:
         columns["Aktual_kt"] = "Pengamatan aktual (knot)"
     for tcol in ("Waktu_Prediksi","Waktu_Target"):
         df[tcol]=wib_series(df[tcol])
     table = df[list(columns)].rename(columns=columns)
-    st.dataframe(table.drop(columns=["Waktu pengamatan (WIB)"]), hide_index=True, use_container_width=True,
+    display = table.drop(columns=["Waktu pengamatan (WIB)"]).copy()
+    actual_col = "Pengamatan aktual (knot)"
+    if actual_col in display:
+        missing = display[actual_col].isna().any()
+        display[actual_col] = display[actual_col].map(lambda v: fmt_num(v,2) if pd.notna(v) else "—")
+    else:
+        missing = False
+    st.dataframe(display, hide_index=True, use_container_width=True,
                  column_config={"Prediksi (knot)":st.column_config.NumberColumn(format="%.2f")})
+    if missing:
+        st.caption("Tanda (—) berarti data pengamatan aktual belum tersedia.")
     download(table, "prakiraan_angin.csv", key)
 
 OBS_COLOR = "#2563B5"
@@ -283,16 +292,16 @@ def hero(row, origin):
     speed = row.get("target_aktual_kt", np.nan) if row is not None else np.nan
     date = fmt_date(row.timestamp) if row is not None else "Belum tersedia"
     speed_text = fmt_num(speed, 0) if pd.notna(speed) else "—"
-    dir_text, compass_text = direction(row)
-    gust_text = gust(row)
+    observed_at = row.timestamp if row is not None else pd.NaT
+    hour = fmt_wib(observed_at)
+    date = fmt_date(observed_at, with_time=False)
     st.markdown(f'''<div class="wc-hero"><div class="wc-hero-inner">
       <div class="wc-location">Bandara Internasional Juanda · WARR</div>
-      <h2>Prediksi Angin Jangka Pendek</h2>
-      <p>Informasi pengamatan angin dan perkiraan kecepatan angin hingga dua jam ke depan.</p>
+      <h2>Prediksi Kecepatan Angin Jangka Pendek</h2>
+      <p>Perkiraan kecepatan angin hingga 120 menit ke depan.</p>
       <div class="wc-hero-metrics">
-        <div class="wc-hero-stat"><label>Kecepatan angin teramati</label><strong>{escape(speed_text)}</strong> &nbsp;knot<small>Diamati {escape(date)}</small><small>{escape(fmt_utc_note(row.timestamp)) if row is not None else ""}</small></div>
-        <div class="wc-hero-stat"><label>Arah asal angin</label><strong>{escape(dir_text)}</strong><small class="wc-compass">{escape(compass_text)}</small><small>Sudut dari utara geografis</small></div>
-        <div class="wc-hero-stat"><label>Hembusan angin (gust)</label><strong class="wc-sm">{escape(gust_text)}</strong><small>Hembusan yang tercatat</small></div>
+        <div class="wc-hero-stat"><label>Kecepatan angin teramati</label><strong>{escape(speed_text)}</strong> &nbsp;knot<small>Pengamatan terakhir</small></div>
+        <div class="wc-hero-stat"><label>Waktu pengamatan</label><strong class="wc-sm">{escape(hour)}</strong><small>{escape(date)}</small><small>{escape(fmt_utc_note(observed_at))}</small></div>
       </div></div></div>''', unsafe_allow_html=True)
 
 def home():
@@ -521,11 +530,11 @@ def inference():
     else:
         uploaded=st.file_uploader("Unggah data CSV yang telah melalui preprocessing",type=["csv"],key="advanced_upload")
         st.caption("Gunakan format *_scaled.csv dari penelitian (25 fitur, timestamp dan tersedia_sejak dalam UTC). CSV METAR mentah/hasil parsing perlu diproses dahulu.")
-        sample=A/"data"/"train_scaled.csv"
+        sample=A/"data"/("train_scaled.csv" if manual else "test_scaled.csv")
         if sample.is_file():
-            template=pd.read_csv(sample,nrows=1500)
+            template=pd.read_csv(sample,nrows=1500) if manual else pd.read_csv(sample).tail(1500)
             st.download_button("Unduh contoh format data (UTC)",template.to_csv(index=False).encode("utf-8"),
-                               "contoh_input_scaled_UTC.csv","text/csv",key="advanced_template")
+                               ("contoh_pelatihan_scaled_UTC.csv" if manual else "contoh_prediksi_scaled_UTC.csv"),"text/csv",key="advanced_template")
         if uploaded: blob=uploaded.getvalue()
     if blob is None:return
     try: df,x,valid=prepare_data(blob,meta)
@@ -635,7 +644,7 @@ def select_forecast_day(periods, archive, key):
     if latest is None:
         st.info("Data pengamatan dan prediksi belum tersedia.")
         return None, None
-    max_day = max(wib_time(latest).date() + pd.Timedelta(days=1), pd.Timestamp.now(tz="Asia/Jakarta").date())
+    max_day = wib_time(latest).date()
     col1, col2 = st.columns([1.3, 1])
     with col1:
         day = st.date_input("Tanggal pengamatan (WIB)", wib_time(latest).date(), min_value=wib_time(earliest).date(),
@@ -644,13 +653,15 @@ def select_forecast_day(periods, archive, key):
     observed = daily.loc[daily.target_aktual_kt.notna(), "timestamp"]
     saved = archive.loc[wib_series(archive.Waktu_Prediksi).dt.date==day, "Waktu_Prediksi"] if not archive.empty else pd.Series([], dtype="datetime64[ns]")
     available = pd.concat([observed, saved], ignore_index=True).dropna()
-    slots = pd.date_range(pd.Timestamp(day)-WIB_OFFSET, periods=48, freq="30min")
-    last = available.max() if not available.empty else None
-    initial = slots.get_indexer([last], method="pad")[0] if last is not None else 0
+    slots = sorted(pd.Timestamp(t) for t in available.unique())
+    if not slots:
+        st.info("Tidak ada pengamatan atau prediksi tersimpan pada tanggal ini.")
+        return None, latest
     with col2:
-        origin = st.selectbox("Jam pengamatan (WIB)", list(slots), index=max(0,int(initial)),
+        origin = st.selectbox("Jam pengamatan (WIB)", slots, index=len(slots)-1,
                               format_func=fmt_wib,
-                              key=key+"_time_"+str(day))
+                              key=key+"_available_time_"+str(day))
+    st.caption(f"Prediksi dari waktu acuan ini: {fmt_date(origin + pd.Timedelta(minutes=min(HORIZONS)))} – {fmt_date(origin + pd.Timedelta(minutes=max(HORIZONS)))}.")
     return pd.Timestamp(origin), latest
 
 def prediction_chart(frame):
