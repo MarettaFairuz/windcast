@@ -1,4 +1,4 @@
-"""WindCast 3.1 — antarmuka publik dan ruang penelitian.
+"""WindCast 3.2 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -386,155 +386,326 @@ def experimental_vmd(part,meta,vm,vmd_batch):
         raise ValueError("Jendela VMD yang konvergen kurang dari 20 pada salah satu bagian data.")
     return np.concatenate(out),Y[good],idx[good],actual[good]
 
-def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=None):
+def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=None,ga=None):
+    """Train on chronological experimental partitions, never overwrite research artifacts."""
     from engine import import_sources, inverse_target
     import tensorflow as tf
-    # Per-session output; no weights/config files in artifacts are changed.
     parts=experimental_windows(df,x,valid,meta,limit)
     use_vmd=preset.startswith("VMD-")
-    # The source models are identical to notebook exports. GA presets supply starting parameters only.
     lstm,bilstm,vmd_batch=import_sources(A,use_vmd)
     if use_vmd:
         if progress_fn: progress_fn(0,"Menyiapkan fitur VMD…")
         parts=[experimental_vmd(part,meta,vm,vmd_batch) for part in parts]
-    (Xtr,Ytr,_,_),(Xva,Yva,_,_),(Xte,Yte,indices,actual)=parts
-    tf.keras.backend.clear_session()
-    tf.keras.utils.set_random_seed(int(params["seed"]))
+    (Xtr,Ytr,_,_),(Xva,Yva,iva,ava),(Xte,Yte,ite,ate)=parts
     builder=bilstm if preset.endswith("BiLSTM") else lstm
-    model=builder(input_shape=tuple(Xtr.shape[1:]),output_size=4,units=int(params["units"]),
-                  dropout_rate=float(params["dropout_rate"]),learning_rate=float(params["learning_rate"]))
-    class Progress(tf.keras.callbacks.Callback):
-        def on_epoch_end(self,epoch,logs=None):
-            if progress_fn:progress_fn((epoch+1)/params["epochs"],f"Pelatihan: epoch {epoch+1}/{params['epochs']}")
+    opts=tf.data.Options()
+    opts.threading.private_threadpool_size=1
+    opts.threading.max_intra_op_parallelism=1
+    def dataset(X,Y,batch):
+        return tf.data.Dataset.from_tensor_slices((X,Y)).batch(batch).with_options(opts)
+    def fit(config,stage,start,span):
+        tf.keras.backend.clear_session()
+        tf.keras.utils.set_random_seed(int(config["seed"]))
+        model=builder(input_shape=tuple(Xtr.shape[1:]),output_size=4,units=int(config["units"]),
+                      dropout_rate=float(config["dropout_rate"]),learning_rate=float(config["learning_rate"]))
+        class Progress(tf.keras.callbacks.Callback):
+            def on_epoch_end(self,epoch,logs=None):
+                if progress_fn:progress_fn(start+span*(epoch+1)/config["epochs"],f"{stage}: epoch {epoch+1}/{config['epochs']}")
+        hist=model.fit(dataset(Xtr,Ytr,config["batch_size"]),
+                       validation_data=dataset(Xva,Yva,config["batch_size"]),
+                       epochs=int(config["epochs"]),shuffle=False,
+                       callbacks=[tf.keras.callbacks.EarlyStopping(monitor="val_loss",patience=int(config["patience"]),restore_best_weights=True),Progress()],verbose=0)
+        return model,hist
+    def evaluate(model,X):
+        # Batched direct forward passes avoid additional tf.data worker pools.
+        result=inverse_target(np.concatenate([model(X[i:i+128],training=False).numpy() for i in range(0,len(X),128)]),meta)
+        if result.shape!=(len(X),4) or not np.isfinite(result).all():
+            raise ValueError("Output model tidak valid.")
+        return result
+    ga_history=[]
+    final_params=dict(params)
     try:
-        # Explicit tiny tf.data pipelines prevent excessive thread allocation on CPU hosting.
-        opts=tf.data.Options()
-        opts.threading.private_threadpool_size=1
-        opts.threading.max_intra_op_parallelism=1
-        def dataset(X,Y):
-            return tf.data.Dataset.from_tensor_slices((X,Y)).batch(int(params["batch_size"])).with_options(opts)
-        hist=model.fit(dataset(Xtr,Ytr),validation_data=dataset(Xva,Yva),epochs=int(params["epochs"]),shuffle=False,
-                       callbacks=[tf.keras.callbacks.EarlyStopping(monitor="val_loss",patience=int(params["patience"]),restore_best_weights=True),Progress()],
-                       verbose=0)
-        pred=inverse_target(model.predict(dataset(Xte,Yte).map(lambda a,b:a),verbose=0),meta)
-        if pred.shape!=actual.shape or not np.isfinite(pred).all():
-            raise ValueError("Hasil model tidak valid.")
-        label=("VMD-" if use_vmd else "")+("BiLSTM" if preset.endswith("BiLSTM") else "LSTM")+" (manual)"
-        rows=[]
-        metrics=[]
-        for j,h in enumerate(HORIZONS):
-            errors=pred[:,j]-actual[:,j]
-            ss=np.sum((actual[:,j]-actual[:,j].mean())**2)
-            metrics.append({"Horizon (menit)":h,"RMSE (knot)":float(np.sqrt(np.mean(errors**2))),
-                            "MAE (knot)":float(np.mean(np.abs(errors))),
-                            "R²":float(1-np.sum(errors**2)/ss) if ss>0 else np.nan})
-            for k,i in enumerate(indices):
-                origin=df.timestamp.iloc[i]
-                rows.append({"Model":label,"Waktu_Prediksi":origin,"Waktu_Target":origin+pd.Timedelta(minutes=h),
-                             "Horizon_menit":h,"Prediksi_kt":float(pred[k,j]),"Aktual_kt":float(actual[k,j])})
-        results=pd.DataFrame(rows)
-        return {"prediksi":results,"metrik":pd.DataFrame(metrics),"loss":pd.DataFrame(hist.history),
-                "n":[len(Xtr),len(Xva),len(Xte)],"params":dict(params),"preset":preset}
+        if ga:
+            rng=np.random.default_rng(params["seed"])
+            genes=("units","learning_rate","dropout_rate","batch_size")
+            def random_gene(k):
+                if k=="units": return int(rng.choice([32,64,96,128]))
+                if k=="batch_size": return int(rng.choice([32,64,128]))
+                if k=="learning_rate":return float(rng.uniform(.0001,.01))
+                return float(rng.uniform(0,.5))
+            pop=[{k:params[k] for k in genes}]+[{k:random_gene(k) for k in genes} for _ in range(ga["population"]-1)]
+            cache={};best=None;best_score=float("inf");stale=0
+            total=ga["population"]*ga["generations"]
+            for generation in range(ga["generations"]):
+                scores=[]
+                for j,candidate in enumerate(pop):
+                    token=tuple(candidate[k] for k in genes)
+                    if token not in cache:
+                        conf={**params,**candidate}
+                        trained,_=fit(conf,f"GA generasi {generation+1}, kandidat {j+1}",.85*(generation*len(pop)+j)/total,.85/total)
+                        # Only validation RMSE selects candidates. Test data is never used for GA.
+                        score=float(np.sqrt(np.mean((evaluate(trained,Xva)-ava)**2,axis=0)).mean())
+                        cache[token]=score
+                        del trained
+                    scores.append(cache[token])
+                best_i=int(np.argmin(scores))
+                current=float(scores[best_i])
+                ga_history.append({"Generasi":generation+1,"RMSE validasi terbaik (knot)":current,"Kandidat dievaluasi (unik)":len(cache)})
+                if current<best_score:
+                    best_score=current;best=pop[best_i].copy();stale=0
+                else:stale+=1
+                if stale>=ga["patience"]:break
+                def tournament():
+                    ids=rng.choice(len(pop),size=min(ga["tournament"],len(pop)),replace=False)
+                    return pop[min(ids,key=lambda i:scores[i])]
+                children=[best.copy()]
+                while len(children)<len(pop):
+                    p1,p2=tournament(),tournament()
+                    child=p1.copy()
+                    if rng.random()<ga["crossover"]:
+                        child={k:(p1[k] if rng.random()<.5 else p2[k]) for k in genes}
+                    for k in genes:
+                        if rng.random()<ga["mutation"]:child[k]=random_gene(k)
+                    children.append(child)
+                pop=children
+            final_params.update(best)
+        model,hist=fit(final_params,"Pelatihan model akhir eksperimen",.85 if ga else 0,.15 if ga else 1)
+        label=preset+(" · GA baru" if ga else " · manual" if "GA-" not in preset else " · parameter manual (tanpa GA baru)")
+        rows=[];metrics=[]
+        for split,X,indices,actual in [("Validasi",Xva,iva,ava),("Pengujian",Xte,ite,ate)]:
+            pred=evaluate(model,X)
+            for j,h in enumerate(HORIZONS):
+                errors=pred[:,j]-actual[:,j]
+                ss=np.sum((actual[:,j]-actual[:,j].mean())**2)
+                nonzero=actual[:,j]!=0
+                metrics.append({"Periode":split,"Horizon (menit)":h,"RMSE (knot)":float(np.sqrt(np.mean(errors**2))),
+                                "MAE (knot)":float(np.mean(np.abs(errors))),
+                                "R²":float(1-np.sum(errors**2)/ss) if ss>0 else np.nan,
+                                "MAPE (%)":float(np.mean(np.abs(errors[nonzero]/actual[nonzero,j]))*100) if nonzero.any() else np.nan,
+                                "N":len(actual),"N MAPE":int(nonzero.sum())})
+                for k,i in enumerate(indices):
+                    origin=df.timestamp.iloc[i]
+                    rows.append({"Periode":split,"Model":label,"Waktu_Prediksi":origin,"Waktu_Target":origin+pd.Timedelta(minutes=h),
+                                 "Horizon_menit":h,"Prediksi_kt":float(pred[k,j]),"Aktual_kt":float(actual[k,j])})
+        weights=[w.copy() for w in model.get_weights()]
+        return {"prediksi":pd.DataFrame(rows),"metrik":pd.DataFrame(metrics),"loss":pd.DataFrame(hist.history),
+                "n":[len(Xtr),len(Xva),len(Xte)],"params":final_params,"preset":preset,"label":label,
+                "weights":weights,"input_shape":tuple(Xtr.shape[1:]),"vmd":dict(vm["config"]) if use_vmd else None,
+                "ga_history":pd.DataFrame(ga_history),"ga":ga}
     finally:
-        del model
         tf.keras.backend.clear_session()
 
-def manual_experiment(df,x,valid,meta,vm,preset,cfg,digest,study_configs):
-    st.subheader("Hyperparameter pelatihan")
-    st.caption(f"Model: {preset} · Pilih parameter, lalu latih model baru sebagai eksperimen terpisah.")
-    key="hp_26_"+preset
-    defaults={k:cfg[k] for k in ("units","learning_rate","dropout_rate","batch_size")}
-    # Discrete search space verified in the original GA notebooks (3A, 3B, 4A, 4B).
-    # Continuous parameters: discrete menu of actual baseline/final configurations, not a new fabricated grid.
-    unit_choices=[32,64,96,128]
-    batch_sizes=[32,64,128]
-    lr_choices=sorted({float(d["learning_rate"]) for d in study_configs})
-    dropout_choices=sorted({float(d["dropout_rate"]) for d in study_configs})
-    c=st.columns(2)
-    units=c[0].selectbox(units_label(preset),unit_choices,index=unit_choices.index(int(defaults["units"])),key=key+"_u",
-                         help=("Jumlah unit LSTM pada setiap arah. Contoh: 64 unit maju dan 64 unit mundur." if preset.endswith("BiLSTM") else "Jumlah unit pada lapisan LSTM untuk mempelajari pola data dari waktu ke waktu."))
-    lr=c[1].selectbox("Learning rate",lr_choices,index=lr_choices.index(float(defaults["learning_rate"])),
-                      format_func=lambda v:f"{v:.10f}".rstrip("0").rstrip("."),key=key+"_lr",
-                      help="Besarnya langkah pembaruan bobot saat pelatihan. Pilihan berasal dari baseline dan kandidat terbaik GA.")
-    dropout=c[0].selectbox("Dropout",dropout_choices,index=dropout_choices.index(float(defaults["dropout_rate"])),
-                           format_func=lambda v:f"{v:.10f}".rstrip("0").rstrip("."),key=key+"_drop",
-                           help="Proporsi keluaran unit yang dinonaktifkan secara acak saat pelatihan untuk membantu mengurangi overfitting. Contoh: 0,2 = 20%.")
-    batch=c[1].selectbox("Batch size",batch_sizes,index=batch_sizes.index(int(defaults["batch_size"])),key=key+"_bs",help="Jumlah sekuens yang diproses dalam satu pembaruan bobot model.")
-    epochs=c[0].selectbox("Epochs maksimum",[30],key=key+"_ep",help="Batas jumlah putaran pelatihan melalui data latih. Maksimum 30 sesuai notebook.")
-    patience=c[1].selectbox("Early stopping (patience)",[10],key=key+"_pa",help="Pelatihan berhenti jika loss validasi tidak membaik selama 10 epoch berturut-turut.")
-    seed=c[0].selectbox("Seed",[42],key=key+"_seed",help="Nilai awal pengacakan untuk membantu menjaga keterulangan eksperimen. Seed final: 42.")
-    limit=c[1].selectbox("Ukuran sampel eksperimen (GUI)",[256,512,1024,2048],index=1,key=key+"_n",
-                         help="Batas sekuens pelatihan untuk server CPU, bukan hyperparameter penelitian. Validasi dan pengujian dipisahkan secara kronologis dari sampel data; bukan evaluasi final.")
-    params={"units":int(units),"learning_rate":float(lr),"dropout_rate":float(dropout),"batch_size":int(batch),
-            "epochs":int(epochs),"patience":int(patience),"seed":int(seed)}
-    if preset.startswith("VMD-"):
-        st.caption(f"VMD mengikuti konfigurasi penelitian: K={vm['config']['K']}, alpha={vm['config']['alpha']}.")
-    if "GA-" in preset:
-        st.caption("Parameter hasil GA digunakan sebagai nilai awal. Mode manual tidak menjalankan optimasi Genetic Algorithm.")
-    sig=(digest,preset,tuple(params.items()),limit)
-    if st.button("Latih & evaluasi model",type="primary",key="manual_run"):
-        st.session_state.pop("manual_result",None)
-        progress=st.progress(0,text="Menyiapkan data…")
-        try:
-            with st.spinner("Pelatihan model berjalan…"):
-                result=run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,
-                           lambda n,msg:progress.progress(min(1.0,max(0.0,float(n))),text=msg))
-            st.session_state["manual_result"]=(sig,result)
-            progress.progress(1.0,text="Pelatihan dan evaluasi selesai.")
+
+def predict_experiment(result, x, when, meta):
+    """Reconstruct session model using its own architecture, learned weights and VMD settings."""
+    from engine import import_sources, inverse_target
+    import tensorflow as tf
+    use_vmd=result["vmd"] is not None
+    lstm,bilstm,vmd_batch=import_sources(A,use_vmd)
+    if use_vmd:
+        j=meta["fitur_full_model"].index(meta["target_model"])
+        modes,_,_,_,conv=vmd_batch(x[:,:,j].astype(np.float64),**result["vmd"])
+        if not np.asarray(conv,dtype=bool).all():raise ValueError("VMD tidak konvergen untuk waktu ini.")
+        x=np.concatenate([modes.transpose(0,2,1).astype(np.float32),np.delete(x,j,axis=2)],axis=-1)
+    if x.shape!=(1,*result["input_shape"]) or not np.isfinite(x).all():
+        raise ValueError("Dimensi input model eksperimen tidak sesuai.")
+    p=result["params"]
+    try:
+        tf.keras.backend.clear_session()
+        builder=bilstm if result["preset"].endswith("BiLSTM") else lstm
+        m=builder(input_shape=result["input_shape"],output_size=4,units=p["units"],dropout_rate=p["dropout_rate"],learning_rate=p["learning_rate"])
+        m.set_weights(result["weights"])
+        pred=inverse_target(m(x,training=False).numpy(),meta)
+        if pred.shape!=(1,4) or not np.isfinite(pred).all():raise ValueError("Output prediksi tidak valid.")
+        return pd.DataFrame([{"Model":result["label"],"Waktu_Prediksi":when,"Waktu_Target":when+pd.Timedelta(minutes=h),
+                              "Horizon_menit":h,"Prediksi_kt":float(v)} for h,v in zip(HORIZONS,pred[0])])
+    finally:tf.keras.backend.clear_session()
+
+
+def training_page():
+    st.title("Pelatihan & Evaluasi")
+    st.caption("Pilih data, atur parameter, dan latih model prediksi kecepatan angin.")
+    try:meta,lock,vm=read_contract(A)
+    except Exception as exc:
+        st.error("Paket penelitian belum lengkap.");st.code(str(exc));return
+    with st.container(border=True):
+        st.subheader("Sumber data")
+        source=st.radio("Pilih sumber",["Data penelitian","Unggah CSV"],horizontal=True,key="train_source")
+        blob=None
+        sample=A/"data"/"train_scaled.csv"
+        if source=="Data penelitian":
+            if sample.is_file():blob=sample.read_bytes()
+            else:st.warning("Data pelatihan belum tersedia.")
+            st.caption("Menggunakan data latih penelitian; dibagi kembali secara kronologis untuk eksperimen, tanpa memakai data pengujian final.")
+        else:
+            upload=st.file_uploader("Unggah CSV hasil preprocessing",type=["csv"],key="train_upload")
+            if upload:blob=upload.getvalue()
+            st.caption("Format *_scaled.csv: 25 fitur, timestamp, tersedia_sejak, gap_panjang dan target_aktual_kt. Gunakan scaler penelitian dan waktu UTC.")
+            if sample.is_file():
+                st.download_button("Unduh contoh CSV",pd.read_csv(sample,nrows=1500).to_csv(index=False).encode(),"contoh_pelatihan_scaled_UTC.csv","text/csv",key="train_template")
+        if blob is None:return
+        try:df,x,valid=prepare_data(blob,meta)
         except Exception as exc:
-            progress.empty()
-            st.error("Eksperimen belum berhasil. Periksa format data, sumber model, dan kapasitas server.")
-            with st.expander("Detail teknis"):st.code(str(exc))
-    saved=st.session_state.get("manual_result")
-    if not saved or saved[0]!=sig:return
-    result=saved[1]
-    st.success("Hasil eksperimen manual tersedia (terpisah dari hasil penelitian final).")
-    st.caption(f"Sekuens aktual: {result['n'][0]} pelatihan · {result['n'][1]} validasi · {result['n'][2]} pengujian.")
-    st.dataframe(result["metrik"],hide_index=True,use_container_width=True)
-    history=result["loss"].copy()
-    history.index=np.arange(1,len(history)+1)
-    st.line_chart(history[["loss","val_loss"]],x_label="Epoch",y_label="Loss (MSE)")
-    f=result["prediksi"]
-    origins=sorted(f.Waktu_Prediksi.unique())
-    origin=st.selectbox("Waktu contoh hasil pengujian (WIB)",origins,index=len(origins)-1,format_func=fmt_date,key="manual_origin")
-    selected=f[f.Waktu_Prediksi==origin].copy()
-    prediction_chart(selected);forecast_cards(selected)
-    forecast_table(selected,"manual_forecast")
-    download(wib_table(f),"prediksi_eksperimen.csv","manual_pred_all")
-    download(result["metrik"],"evaluasi_eksperimen.csv","manual_metrics")
+            st.error("Format data belum sesuai.");st.code(str(exc));return
+        if not valid:st.warning("Tidak ada jendela input yang valid.");return
+        st.success(f"Data siap · {len(df):,} baris · {len(valid):,} jendela input valid")
+    with st.container(border=True):
+        st.subheader("Pemilihan model")
+        preset=st.selectbox("Model prediksi",list(MODELS),index=MODELS.index(lock["Selected_Model"]),key="train_model")
+        cfg=lock["Models"][preset]["Config"]
+        modes=["Konfigurasi penelitian","Atur parameter sendiri"]
+        if "GA-" in preset:modes.append("Optimasi GA")
+        mode=st.radio("Pengaturan model",modes,horizontal=True,key="train_mode_"+preset)
+    key="training32_"+preset+"_"+mode
+    with st.container(border=True):
+        st.subheader("Hyperparameter pelatihan")
+        configurable=mode!="Konfigurasi penelitian"
+        ga_mode=mode=="Optimasi GA"
+        c=st.columns(2)
+        units=c[0].slider(units_label(preset),32,128,int(cfg["units"]),step=32,key=key+"_units",disabled=not configurable)
+        lr=c[1].number_input("Learning rate",.0001,.01,float(cfg["learning_rate"]),step=.0001,format="%.10f",key=key+"_lr",disabled=not configurable)
+        dropout=c[0].number_input("Dropout",0.,.5,float(cfg["dropout_rate"]),step=.01,format="%.10f",key=key+"_drop",disabled=not configurable)
+        batches=[32,64,128]
+        batch=c[1].select_slider("Batch size",batches,value=int(cfg["batch_size"]),key=key+"_bs",disabled=not configurable)
+        epochs=c[0].slider("Epochs maksimum",1,30,3 if ga_mode else int(cfg.get("epochs",30)),key=key+"_ep",disabled=not configurable)
+        patience=c[1].slider("Early stopping (patience)",1,10,int(cfg.get("patience",10)),key=key+"_pa",disabled=not configurable)
+        seed=c[0].number_input("Seed",min_value=0,max_value=2147483647,value=int(cfg.get("seed",cfg.get("Seed",42))),step=1,key=key+"_seed",disabled=not configurable)
+        limit=c[1].selectbox("Batas sekuens pelatihan", [128,256,512,1024,2048],index=2,key=key+"_limit",
+                             help="Batas komputasi eksperimen web, bukan hyperparameter penelitian.")
+        params={"units":int(units),"learning_rate":float(lr),"dropout_rate":float(dropout),"batch_size":int(batch),
+                "epochs":int(epochs),"patience":int(patience),"seed":int(seed)}
+        if not configurable:
+            params.update({k:cfg.get(k,cfg.get("Seed",42) if k=="seed" else v) for k,v in params.items()})
+            params["epochs"]=cfg.get("epochs",30);params["patience"]=cfg.get("patience",10)
+        vm={**vm,"config":dict(vm["config"])}
+        if preset.startswith("VMD-"):
+            st.markdown("**Parameter VMD**")
+            a,b=st.columns(2)
+            k=a.slider("Jumlah IMF (K)",2,8,int(vm["config"]["K"]),key=key+"_k",disabled=not configurable)
+            alpha=b.select_slider("Alpha",options=[500,1000,2000,3000,4000,5000],value=int(vm["config"]["alpha"]),key=key+"_alpha",disabled=not configurable)
+            if configurable:vm["config"].update(K=int(k),alpha=float(alpha))
+        ga=None
+        if ga_mode:
+            st.markdown("**Genetic Algorithm**")
+            st.caption("Kandidat dipilih dengan RMSE validasi empat horizon. Nilai di atas menjadi kandidat awal; GA mencari kombinasi baru dalam ruang penelitian.")
+            a,b=st.columns(2)
+            pop=a.slider("Ukuran populasi",3,10,3,key=key+"_pop")
+            gen=b.slider("Jumlah generasi",1,10,2,key=key+"_gen")
+            crossover=a.slider("Crossover rate",0.,1.,.8,.05,key=key+"_cross")
+            mutation=b.slider("Mutation rate",0.,1.,.1,.05,key=key+"_mut")
+            tournament=a.slider("Tournament size",2,3,3,key=key+"_tour")
+            ga_pat=b.slider("GA patience",1,5,5,key=key+"_gapat")
+            ga={"population":pop,"generations":gen,"crossover":crossover,"mutation":mutation,"tournament":tournament,"patience":ga_pat}
+            st.caption(f"Maksimum {pop*gen} kandidat + pelatihan model akhir. Default GA web: 3 epoch per kandidat supaya lebih ringan; dapat diubah hingga 30 epoch. Durasi bergantung pada server.")
+        elif "GA-" in preset:
+            st.caption("Menggunakan konfigurasi hasil GA sebagai acuan; pencarian GA baru hanya dijalankan pada mode Optimasi GA.")
+        st.caption("Eksperimen web: pembagian kronologis 70/15/15 pada sumber terpilih, dengan batas sampel. Hasil terpisah dari pengujian final penelitian.")
+        if st.button("Mulai pelatihan model",type="primary",key="train_run"):
+            progress=st.progress(0,text="Menyiapkan data…")
+            try:
+                result=run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,
+                    lambda fraction,msg:progress.progress(min(1.,max(0.,float(fraction))),text=msg),ga=ga)
+                result["run_id"]=hashlib.sha256((str(pd.Timestamp.now())+preset).encode()).hexdigest()[:12]
+                result["source"]=source
+                result["training_mode"]=mode
+                if mode=="Konfigurasi penelitian":
+                    result["label"]=preset+" · konfigurasi penelitian (latih ulang)"
+                    result["prediksi"]["Model"]=result["label"]
+                st.session_state["trained_result"]=result
+                st.session_state["trained_blob"]=blob if source=="Unggah CSV" else None
+                st.session_state.pop("calc_result",None)
+                progress.progress(1.,text="Pelatihan dan evaluasi selesai.")
+            except Exception as exc:
+                progress.empty()
+                st.error("Pelatihan belum berhasil. Periksa data, parameter, dan kapasitas server.")
+                with st.expander("Detail teknis"):st.code(str(exc))
+    saved=st.session_state.get("trained_result")
+    if saved is None:return
+    st.subheader("Hasil pelatihan terakhir")
+    st.success(saved["label"]+" berhasil dilatih.")
+    st.caption(f"Sumber: {saved['source']} · {saved['n'][0]} sekuens latih · {saved['n'][1]} validasi · {saved['n'][2]} pengujian · ID {saved['run_id']}")
+    with st.expander("Konfigurasi model hasil pelatihan"):
+        st.dataframe(model_parameter_table(saved["params"],saved["preset"]),hide_index=True,use_container_width=True)
+        if saved["vmd"]:st.json(saved["vmd"])
+        if saved["ga"]:st.json(saved["ga"])
+    tabs=st.tabs(["Evaluasi","Learning curve","Aktual vs prediksi"])
+    with tabs[0]:
+        metrics=saved["metrik"]
+        test=metrics[metrics.Periode=="Pengujian"]
+        cols=st.columns(3)
+        for col,label in zip(cols,["RMSE (knot)","MAE (knot)","R²"]):
+            col.metric("Rata-rata "+label,fmt_num(test[label].mean(),3))
+        st.dataframe(metrics,hide_index=True,use_container_width=True)
+        st.caption("MAPE tambahan dihitung hanya untuk aktual bukan nol; metrik utama penelitian: RMSE, MAE, R².")
+        download(metrics,"evaluasi_eksperimen.csv","train_metrics")
+        if not saved["ga_history"].empty:
+            st.markdown("**Perkembangan optimasi GA**")
+            st.line_chart(saved["ga_history"].set_index("Generasi")[["RMSE validasi terbaik (knot)"]])
+            download(saved["ga_history"],"riwayat_ga_eksperimen.csv","train_ga")
+    with tabs[1]:
+        history=saved["loss"].copy();history.index=np.arange(1,len(history)+1)
+        st.line_chart(history[["loss","val_loss"]],x_label="Epoch",y_label="Loss (MSE)")
+        download(history.reset_index(names="Epoch"),"learning_curve_eksperimen.csv","train_loss")
+    with tabs[2]:
+        f=saved["prediksi"]
+        split=st.radio("Periode evaluasi",["Pengujian","Validasi"],horizontal=True,key="train_plot_split")
+        horizon=st.selectbox("Jangka waktu prediksi (menit)",HORIZONS,key="train_plot_h")
+        selected=f[(f.Periode==split)&(f.Horizon_menit==horizon)].sort_values("Waktu_Target")
+        chart=selected.set_index("Waktu_Target")[["Aktual_kt","Prediksi_kt"]].rename(columns={"Aktual_kt":"Pengamatan aktual","Prediksi_kt":"Prediksi"})
+        utc_line_chart(chart,"Waktu prediksi (WIB)","Kecepatan angin (knot)",[OBS_COLOR,PRED_COLOR])
+        download(wib_table(f),"prediksi_eksperimen.csv","train_pred_dl")
+    def use_trained():
+        st.session_state.update(wc_page="Visualisasi Data",visual_mode="Perhitungan lanjutan",advanced_method="Model hasil pelatihan",
+                                advanced_source="Data unggahan pelatihan" if st.session_state.get("trained_blob") is not None else "Data penelitian")
+    st.button("Gunakan model ini untuk prediksi",type="primary",on_click=use_trained,key="train_use")
+    st.caption("Model hasil pelatihan disimpan selama sesi aktif. Model final penelitian tidak berubah.")
+
 
 def inference():
     st.subheader("Perhitungan lanjutan")
-    method=st.radio("Mode",["Model final","Eksperimen hyperparameter"],horizontal=True,key="advanced_method")
-    manual=method=="Eksperimen hyperparameter"
+    methods=["Model final"]
+    trained=st.session_state.get("trained_result")
+    if trained:methods.append("Model hasil pelatihan")
+    if st.session_state.get("advanced_method") not in methods:st.session_state["advanced_method"]=methods[0]
+    method=st.radio("Mode",methods,horizontal=True,key="advanced_method")
+    use_trained=method=="Model hasil pelatihan"
     try: meta,lock,vm=read_contract(A)
     except Exception:
         st.info("Paket model belum lengkap. Prakiraan tersimpan masih bisa dibuka.")
         return
-    model=st.radio("Pilih model · 8 pilihan",list(MODELS),index=MODELS.index(lock["Selected_Model"]),key="advanced_model",horizontal=True)
-    cfg=lock["Models"][model]["Config"]
-    if not manual:
-        with st.expander("Hyperparameter model final",expanded=True):
-            st.dataframe(model_parameter_table(cfg,model),hide_index=True,use_container_width=True)
-            st.caption("Parameter menggunakan hasil penelitian. Pilih mode eksperimen untuk mengubahnya dan melatih bobot baru.")
-    mode=st.radio("Sumber data",["Data penelitian","Unggah CSV"],horizontal=True,key="advanced_source")
+    if use_trained:
+        model=trained["label"]
+        st.info("Model aktif: "+model)
+        cfg=trained["params"]
+    else:
+        model=st.radio("Pilih model · 8 pilihan",list(MODELS),index=MODELS.index(lock["Selected_Model"]),key="advanced_model",horizontal=True)
+        cfg=lock["Models"][model]["Config"]
+    with st.expander("Hyperparameter model aktif",expanded=False):
+        st.dataframe(model_parameter_table(cfg,trained["preset"] if use_trained else model),hide_index=True,use_container_width=True)
+        st.caption("Ubah konfigurasi dan latih model di menu Pelatihan & Evaluasi.")
+    sources=["Data penelitian","Unggah CSV"]
+    if use_trained and st.session_state.get("trained_blob") is not None:sources.append("Data unggahan pelatihan")
+    if st.session_state.get("advanced_source") not in sources:st.session_state["advanced_source"]=sources[0]
+    mode=st.radio("Sumber data",sources,horizontal=True,key="advanced_source")
     blob=None
     if mode=="Data penelitian":
-        choices=[A/"data"/"train_scaled.csv"] if manual else sorted((A/"data").glob("*_scaled.csv"))
+        choices=sorted((A/"data").glob("*_scaled.csv"))
         choices=[p for p in choices if p.is_file()]
         if not choices:st.warning("Data penelitian belum tersedia.");return
         labels={"test_scaled.csv":"Data pengujian","validation_scaled.csv":"Data validasi","train_scaled.csv":"Data pelatihan"}
         path=st.selectbox("Periode data",choices,format_func=lambda p:labels.get(p.name,p.name),
                           index=next((i for i,p in enumerate(choices) if p.name=="test_scaled.csv"),0),key="advanced_data_"+method)
         blob=path.read_bytes()
+    elif mode=="Data unggahan pelatihan":
+        blob=st.session_state["trained_blob"]
     else:
         uploaded=st.file_uploader("Unggah data CSV yang telah melalui preprocessing",type=["csv"],key="advanced_upload")
         st.caption("Gunakan format *_scaled.csv dari penelitian (25 fitur, timestamp dan tersedia_sejak dalam UTC). CSV METAR mentah/hasil parsing perlu diproses dahulu.")
-        sample=A/"data"/("train_scaled.csv" if manual else "test_scaled.csv")
+        sample=A/"data"/"test_scaled.csv"
         if sample.is_file():
-            template=pd.read_csv(sample,nrows=1500) if manual else pd.read_csv(sample).tail(1500)
+            template=pd.read_csv(sample).tail(1500)
             st.download_button("Unduh contoh format data (UTC)",template.to_csv(index=False).encode("utf-8"),
-                               ("contoh_pelatihan_scaled_UTC.csv" if manual else "contoh_prediksi_scaled_UTC.csv"),"text/csv",key="advanced_template")
+                               "contoh_prediksi_scaled_UTC.csv","text/csv",key="advanced_template")
         if uploaded: blob=uploaded.getvalue()
     if blob is None:return
     try: df,x,valid=prepare_data(blob,meta)
@@ -546,9 +717,6 @@ def inference():
         st.warning("Riwayat pengamatan belum cukup lengkap untuk prediksi.");return
     digest=hashlib.sha256(blob).hexdigest()
     st.caption(f"{len(df):,} baris · {len(valid):,} jendela input valid")
-    if manual:
-        manual_experiment(df,x,valid,meta,vm,model,cfg,digest,[lock["Models"][m]["Config"] for m in MODELS])
-        return
     dates=sorted({wib_time(df.timestamp.iloc[i]).date() for i in valid})
     c1,c2=st.columns(2)
     day=c1.date_input("Tanggal pengamatan (WIB)",dates[-1],min_value=dates[0],max_value=dates[-1],key="calc_day_"+digest)
@@ -558,14 +726,14 @@ def inference():
     i=c2.selectbox("Jam pengamatan (WIB)",indices,index=len(indices)-1,
                    format_func=lambda k:fmt_wib(df.timestamp.iloc[k]),key="calc_time_"+digest+str(day))
     when=df.timestamp.iloc[i]
-    compare=st.checkbox("Bandingkan semua model",key="advanced_all")
+    compare=False if use_trained else st.checkbox("Bandingkan semua model",key="advanced_all")
     models=list(MODELS) if compare else [model]
-    sig=(digest,str(when),tuple(models))
+    sig=(digest,str(when),tuple(models),trained["run_id"] if use_trained else "final")
     if st.button("Tampilkan prediksi",type="primary",key="calc_button"):
         st.session_state.pop("calc_result",None)
         try:
             with st.spinner("Menghitung perkiraan angin…"):
-                result=predict(A,make_window(x,i),when,models)
+                result=predict_experiment(trained,make_window(x,i),when,meta) if use_trained else predict(A,make_window(x,i),when,models)
                 # Actuals only from the chosen data source, not from unrelated archived data.
                 if "target_aktual_kt" in df:
                     result["Aktual_kt"]=result.Waktu_Target.map(df.set_index("timestamp")["target_aktual_kt"])
@@ -976,7 +1144,7 @@ def about():
 
 with st.sidebar:
     st.markdown('<div class="wc-brand"><span class="wc-logo">≋</span><div><b>WindCast</b><small>WIND FORECAST</small></div></div>',unsafe_allow_html=True)
-    pages={"Beranda":"Beranda","Visualisasi Data":"Visualisasi Data","Indikator Kondisi Angin":"Kondisi Angin","Tentang Sistem":"Tentang Sistem"}
+    pages={"Beranda":"Beranda","Visualisasi Data":"Visualisasi Data","Pelatihan & Evaluasi":"Pelatihan & Evaluasi","Indikator Kondisi Angin":"Kondisi Angin","Tentang Sistem":"Tentang Sistem"}
     if st.session_state.get("wc_page") not in pages:
         st.session_state["wc_page"] = "Beranda"
     for nav, label in pages.items():
@@ -991,7 +1159,7 @@ with st.sidebar:
 
 
 try:
-    {"Beranda":home,"Visualisasi Data":visualization,"Indikator Kondisi Angin":indicators,"Tentang Sistem":about}[page]()
+    {"Beranda":home,"Visualisasi Data":visualization,"Pelatihan & Evaluasi":training_page,"Indikator Kondisi Angin":indicators,"Tentang Sistem":about}[page]()
 except Exception as exc:
     st.error("Bagian ini belum dapat ditampilkan. Coba kembali ke Beranda atau periksa data yang tersedia.")
     with st.expander("Detail teknis"):st.code(str(exc))
