@@ -1,4 +1,4 @@
-"""WindCast 3.9 — antarmuka publik dan ruang penelitian.
+"""WindCast 4.1 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -112,6 +112,14 @@ def fmt_wib(value):
     t = wib_time(value)
     return "—" if pd.isna(t) else f"{t:%H:%M} WIB"
 
+def daily_time_slots(day):
+    """All 48 half-hour clock slots in WIB, represented internally as UTC."""
+    return list(pd.date_range(pd.Timestamp(day)-WIB_OFFSET,periods=48,freq="30min"))
+
+def default_time_slot(slots, available):
+    available=set(available)
+    return max((i for i,t in enumerate(slots) if t in available),default=0)
+
 def fmt_utc_note(value):
     t = pd.Timestamp(value)
     if pd.isna(t): return ""
@@ -201,6 +209,38 @@ def series_interpretation(series, label="Kecepatan angin"):
     if v.empty:return
     interpretation(f"{label} mencapai {fmt_num(v.max(),2)} knot pada {fmt_date(v.idxmax())}, dengan rata-rata {fmt_num(v.mean(),2)} knot. Nilai terendah pada periode ini adalah {fmt_num(v.min(),2)} knot. Rentang tersebut menunjukkan variasi kecepatan angin selama interval yang ditampilkan.")
 
+def dated_metrics(metrics,predictions):
+    """Dates reflect actual paired targets used for each metric, in WIB."""
+    out=metrics.copy()
+    if "Tanggal target (WIB)" in out:out=out.drop(columns=["Tanggal target (WIB)"])
+    spans={}
+    if predictions is not None and not predictions.empty:
+        f=predictions.copy()
+        f["Waktu_Target"]=pd.to_datetime(f["Waktu_Target"],errors="coerce",utc=True)
+        for col in ("Aktual_kt","Prediksi_kt"):
+            f[col]=pd.to_numeric(f[col],errors="coerce").replace([np.inf,-np.inf],np.nan)
+        f=f.dropna(subset=["Waktu_Target","Aktual_kt","Prediksi_kt"])
+        keys=["Periode","Horizon_menit"]+(["Model"] if "Model" in out and "Model" in f else [])
+        for key,g in f.groupby(keys,sort=False):
+            a,b=wib_time(g.Waktu_Target.min()),wib_time(g.Waktu_Target.max())
+            spans[key]=a.strftime("%d/%m/%Y")+" – "+b.strftime("%d/%m/%Y")
+    span=[]
+    for _,r in out.iterrows():
+        key=(r["Periode"],r["Horizon (menit)"] if "Horizon (menit)" in out else r["Horizon_menit"])
+        if "Model" in out:key+=(r["Model"],)
+        span.append(spans.get(key,"—"))
+    out.insert(out.columns.get_loc("Periode")+1,"Tanggal target (WIB)",span)
+    return out
+
+def display_prediction_table(frame):
+    """WIB target dates for the GUI; original observation date retained in download."""
+    out=wib_table(frame).drop(columns=["Waktu pengamatan (WIB)"],errors="ignore")
+    out=out.rename(columns={"Horizon_menit":"Jangka prediksi (menit)","Aktual_kt":"Aktual (knot)","Prediksi_kt":"Prediksi (knot)","Periode":"Dataset"})
+    if "Dataset" in out:out["Dataset"]=out.Dataset.replace({"Testing":"Pengujian","Validation":"Validasi","Training":"Pelatihan"})
+    if "Waktu prediksi (WIB)" in out:out["Waktu prediksi (WIB)"]=pd.to_datetime(out["Waktu prediksi (WIB)"],errors="coerce").dt.strftime("%d/%m/%Y %H:%M")
+    cols=["Waktu prediksi (WIB)","Jangka prediksi (menit)","Aktual (knot)","Prediksi (knot)","Model","Dataset"]
+    return out[[c for c in cols if c in out]]
+
 def metric_interpretation(frame, metric="RMSE (knot)", horizon="Horizon (menit)", period="Periode"):
     if frame is None or frame.empty or metric not in frame or horizon not in frame:return
     groups=frame.groupby(period,sort=False) if period in frame else [("",frame)]
@@ -211,9 +251,15 @@ def metric_interpretation(frame, metric="RMSE (knot)", horizon="Horizon (menit)"
         best=v.idxmax() if metric in ("R2","R²") else v.idxmin()
         unit="" if metric in ("R2","R²") else " knot"
         prefix=f"{label}: " if label else ""
-        messages.append(f"{prefix}{metric.replace('R2','R²')} terbaik pada {g.loc[best,horizon]} menit ({fmt_num(v.loc[best],4)}{unit}).")
+        worst=v.idxmin() if metric in ("R2","R²") else v.idxmax()
+        messages.append(f"{prefix}{metric.replace('R2','R²')} terbaik pada {g.loc[best,horizon]} menit ({fmt_num(v.loc[best],4)}{unit}) dan terlemah pada {g.loc[worst,horizon]} menit ({fmt_num(v.loc[worst],4)}{unit}).")
+        if metric=="RMSE (knot)" and len(v)>1:
+            ordered=g.assign(_v=pd.to_numeric(g[metric],errors="coerce")).dropna(subset=["_v"]).sort_values(horizon)
+            if ordered._v.is_monotonic_increasing:messages.append("Kesalahan RMSE meningkat seiring bertambahnya jangka prediksi pada periode ini.")
+            elif ordered._v.is_monotonic_decreasing:messages.append("Kesalahan RMSE menurun seiring bertambahnya jangka prediksi pada periode ini.")
+            else:messages.append("Perubahan RMSE antarhorizon tidak membentuk tren monoton.")
     if messages:
-        messages.append("RMSE dan MAE yang lebih rendah menunjukkan kesalahan prediksi yang lebih kecil, sedangkan R² yang lebih tinggi menunjukkan kemampuan model menjelaskan variasi pengamatan yang lebih baik. Bandingkan nilai pada horizon dan periode yang sama.")
+
         interpretation(" ".join(messages))
 
 def loss_interpretation(history):
@@ -222,7 +268,11 @@ def loss_interpretation(history):
     if vals.empty:return
     idx=vals.idxmin()
     epoch=history.loc[idx,"Epoch"] if "Epoch" in history else history.index.get_loc(idx)+1
-    interpretation(f"Validation loss terendah tercapai pada epoch {epoch}, sebesar {fmt_num(vals.loc[idx],6)}. Grafik menunjukkan perubahan kesalahan selama pelatihan. Perhatikan apakah loss validasi ikut menurun ketika loss pelatihan menurun; perbedaan yang terus membesar dapat menjadi indikasi overfitting, tetapi perlu dilihat bersama hasil pengujian.")
+    msg=f"Validation loss terendah tercapai pada epoch {epoch}, sebesar {fmt_num(vals.loc[idx],6)}. Validation loss berubah dari {fmt_num(vals.iloc[0],6)} pada awal pelatihan menjadi {fmt_num(vals.iloc[-1],6)} pada epoch terakhir."
+    if "loss" in history:
+        train=finite_values(history.loss)
+        if not train.empty:msg+=f" Training loss berubah dari {fmt_num(train.iloc[0],6)} menjadi {fmt_num(train.iloc[-1],6)}."
+    interpretation(msg)
 
 def ga_interpretation(frame, column):
     if frame is None or column not in frame:return
@@ -231,7 +281,7 @@ def ga_interpretation(frame, column):
     if v.empty:return
     idx=v.idxmin()
     gen=f.loc[idx,"Generasi"] if "Generasi" in f else f.index.get_loc(idx)+1
-    interpretation(f"RMSE validasi terbaik selama optimasi adalah {fmt_num(v.loc[idx],4)} knot pada generasi {gen}. Nilai ini menunjukkan kandidat terbaik berdasarkan data validasi selama proses pencarian. Perubahan antargenerasi menggambarkan perkembangan pencarian, sedangkan kemampuan generalisasi perlu dilihat dari evaluasi pengujian.")
+    interpretation(f"RMSE validasi terbaik selama optimasi adalah {fmt_num(v.loc[idx],4)} knot pada generasi {gen}. Nilai RMSE validasi pada generasi awal adalah {fmt_num(v.iloc[0],4)} knot dan pada generasi terakhir adalah {fmt_num(v.iloc[-1],4)} knot.")
 
 def category(value):
     if not pd.notna(value) or not np.isfinite(float(value)) or float(value) < 0:
@@ -651,16 +701,30 @@ def dataset_quality(raw,meta):
 def confirm_dataset(source,blob,sample,meta,missing):
     with st.container(border=True):
         st.subheader("Konfigurasi data pemodelan")
-        split_name=st.selectbox("Proporsi latih / validasi / uji (%)",list(SPLIT_OPTIONS),key="review_split")
+        if source=="Data penelitian":
+            split_name="70 / 15 / 15"
+            st.write("**Pembagian penelitian:** 70% training · 15% validation · 15% testing")
+        else:
+            split_name=st.selectbox("Proporsi latih / validasi / uji (%)",list(SPLIT_OPTIONS),key="review_split_upload")
         split=SPLIT_OPTIONS[split_name]
-        st.caption("Pembagian secara kronologis, tanpa jendela melintasi batas bagian. Scaler penelitian tetap digunakan.")
+        st.caption("Pembagian kronologis tanpa jendela melintasi batas bagian. Scaler penelitian tetap digunakan.")
         if missing:return
         try:
-            fit_blob=sample.read_bytes() if source=="Data penelitian" else blob
+            if source=="Data penelitian":
+                original=[pd.read_csv(A/"data"/name) for name in ("train_scaled.csv","validation_scaled.csv","test_scaled.csv")]
+                sizes=[len(p) for p in original]
+                combined=pd.concat(original,ignore_index=True)
+                timestamps=pd.to_datetime(combined.timestamp,errors="raise")
+                if not timestamps.is_monotonic_increasing or timestamps.duplicated().any():
+                    raise ValueError("Urutan tiga bagian penelitian tidak valid.")
+                if tuple(np.cumsum([0]+sizes))!=split_boundaries(len(combined),split):
+                    raise ValueError("Batas pembagian asli berbeda dari proporsi 70/15/15. Periksa tiga file penelitian.")
+                fit_blob=combined.to_csv(index=False).encode()
+            else:fit_blob=blob
             df,x,valid=prepare_data(fit_blob,meta)
         except Exception as exc:
             st.warning("Dataset belum memenuhi persyaratan model.");st.code(str(exc));return
-        if source=="Data penelitian":st.caption(f"Pembagian di bawah khusus eksperimen dari {fmt_num(len(df),0)} baris data training asli.")
+        if source=="Data penelitian":st.caption(f"Seluruh {fmt_num(len(df),0)} baris penelitian dengan batas pembagian asli. Data testing hanya digunakan untuk evaluasi, bukan pelatihan atau optimasi GA.")
         st.dataframe(partition_summary(df,split),hide_index=True,use_container_width=True)
         try:
             parts=experimental_windows(df,x,valid,meta,128,split=split)
@@ -695,7 +759,7 @@ def dataset_review():
                 blob=all_data.to_csv(index=False).encode()
                 if len(all_data)==99724:st.caption("Data awal penelitian: 99.720 laporan METAR · Setelah regularisasi: 99.724 titik waktu.")
             else:blob=parts[scope].read_bytes()
-            st.caption("Untuk eksperimen, WindCast hanya menggunakan data training penelitian sebagai sumber; data validasi dan pengujian final tetap terpisah.")
+            st.caption("Pilihan tampilan hanya untuk eksplorasi. Eksperimen data penelitian menggunakan ketiga bagian asli sesuai pembagian 70/15/15.")
         else:
             uploaded=st.file_uploader("Pilih CSV hasil preprocessing",type=["csv"],key="review_upload")
             if uploaded:blob=uploaded.getvalue()
@@ -745,13 +809,13 @@ def dataset_review():
                 x=alt.X("Awal:Q",bin="binned",title="Kecepatan angin (knot)"),x2="Akhir:Q",
                 y=alt.Y("Frekuensi:Q",title="Frekuensi")),use_container_width=True)
             most=int(np.argmax(counts))
-            interpretation(f"Pengamatan terbanyak berada pada kelas {fmt_num(edges[most],2)}–{fmt_num(edges[most+1],2)} knot, dengan {counts[most]:,} pengamatan ({fmt_num(100*counts[most]/len(v),1)}% dari pengamatan valid). Bentuk histogram memperlihatkan frekuensi setiap interval kecepatan. Gunakan distribusi ini untuk melihat apakah nilai tinggi lebih jarang daripada nilai yang umum dijumpai.")
+            interpretation(f"Pengamatan terbanyak berada pada kelas {fmt_num(edges[most],2)}–{fmt_num(edges[most+1],2)} knot, dengan {counts[most]:,} pengamatan ({fmt_num(100*counts[most]/len(v),1)}% dari pengamatan valid). Bentuk histogram memperlihatkan frekuensi setiap interval kecepatan.")
             box_data=pd.DataFrame({"Kecepatan (knot)":v if len(v)<=5000 else v.sample(5000,random_state=42)})
             st.altair_chart(alt.Chart(box_data).mark_boxplot(color="#2563B5",size=45).encode(
                 x=alt.X("Kecepatan (knot):Q",title="Kecepatan angin (knot)")).properties(height=150),use_container_width=True)
             if len(v)>5000:st.caption("Boxplot menggunakan sampel acak 5.000 pengamatan; statistik ringkas dan histogram memakai seluruh pengamatan valid.")
             bv=box_data.iloc[:,0]; q1,q3=bv.quantile([.25,.75]); iqr=q3-q1
-            interpretation(f"Separuh data berada di antara {fmt_num(q1,2)} dan {fmt_num(q3,2)} knot. Sebanyak {int(((bv<q1-1.5*iqr)|(bv>q3+1.5*iqr)).sum()):,} titik sampel berada di luar batas 1,5 IQR. Titik tersebut merupakan pengamatan yang relatif jauh dari sebaran utama dan tidak otomatis dianggap kesalahan data; pengamatan angin tinggi perlu tetap diperhatikan.")
+            interpretation(f"Separuh data berada di antara {fmt_num(q1,2)} dan {fmt_num(q3,2)} knot. Sebanyak {int(((bv<q1-1.5*iqr)|(bv>q3+1.5*iqr)).sum()):,} titik sampel berada di luar batas 1,5 IQR. Titik tersebut merupakan pengamatan yang relatif jauh dari sebaran utama dan tidak otomatis dianggap kesalahan data.")
         with st.container(border=True):
             st.subheader("Pola temporal angin")
             period=st.radio("Resolusi grafik",["Rata-rata harian (seluruh periode)","Interval 30 menit (7 hari terakhir)"],horizontal=True,key="review_resolution")
@@ -912,7 +976,7 @@ def training_page():
     st.dataframe(model_parameter_table(params,preset),hide_index=True,use_container_width=True)
     if ga:st.write("Konfigurasi GA",ga)
     if preset.startswith("VMD-"):st.write("Konfigurasi VMD",vm["config"])
-    st.caption(f"Batas sekuens latih: {limit:,}. Hasil ini merupakan eksperimen baru dan terpisah dari model final penelitian.")
+    st.caption(f"Batas sekuens: training {limit:,} · validation dan testing masing-masing maksimal {max(64,limit//4):,}. Hasil eksperimen baru tidak menggantikan model final penelitian.")
     st.button("Ubah konfigurasi",on_click=go_to,args=("Konfigurasi Model",),key="run_edit_cfg")
     df,x,valid=prepare_data(blob,meta)
     if st.button("Mulai optimasi & pelatihan" if ga_mode else "Mulai pelatihan model",type="primary",key="train_run"):
@@ -921,6 +985,7 @@ def training_page():
             result=run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,
                 lambda fraction,msg:progress.progress(min(1.,max(0.,float(fraction))),text=msg),ga=ga,split=split)
             result["run_id"]=hashlib.sha256((str(pd.Timestamp.now())+preset).encode()).hexdigest()[:12]
+            result["metrik"]=dated_metrics(result["metrik"],result["prediksi"])
             result["source"]=source
             result["split_name"]=split_name
             result["training_mode"]=mode
@@ -932,7 +997,7 @@ def training_page():
             st.session_state.pop("calc_result",None)
             hist=st.session_state.setdefault("wc_history",[])
             test_metrics=result["metrik"].query("Periode == 'Pengujian'")
-            hist.append({"ID":result["run_id"],"Tanggal (WIB)":fmt_date(pd.Timestamp.now(tz="UTC")),"Model":preset,"Pengaturan":mode,"Sumber":source,"RMSE":float(test_metrics["RMSE (knot)"].mean()),"MAE":float(test_metrics["MAE (knot)"].mean()),"R²":float(test_metrics["R²"].mean()),"metrics":result["metrik"][["Periode","Horizon (menit)","RMSE (knot)","MAE (knot)","R²"]].copy()})
+            hist.append({"ID":result["run_id"],"Tanggal (WIB)":fmt_date(pd.Timestamp.now(tz="UTC")),"Model":preset,"Pengaturan":mode,"Sumber":source,"RMSE":float(test_metrics["RMSE (knot)"].mean()),"MAE":float(test_metrics["MAE (knot)"].mean()),"R²":float(test_metrics["R²"].mean()),"metrics":result["metrik"][["Periode","Tanggal target (WIB)","Horizon (menit)","RMSE (knot)","MAE (knot)","R²"]].copy()})
             st.session_state["wc_page"]="Evaluasi Model"
             st.session_state["eval_source"]="Hasil pelatihan sesi ini"
             progress.progress(1.,text="Pelatihan dan evaluasi selesai.")
@@ -953,22 +1018,24 @@ def evaluation_page():
         st.info("Belum ada hasil pelatihan pada sesi ini. Mulai dari Dataset & Eksplorasi.");return
     st.subheader("Hasil pelatihan terakhir")
     st.success(saved["label"]+" berhasil dilatih.")
-    st.caption(f"Sumber: {saved['source']} · Pembagian {saved.get('split_name','70 / 15 / 15')} · {saved['n'][0]} sekuens latih · {saved['n'][1]} validasi · {saved['n'][2]} pengujian · ID {saved['run_id']}")
+    st.caption(f"Sumber: {saved['source']} · Pembagian {saved.get('split_name','70 / 15 / 15')} · {saved['n'][0]} sekuens latih · {saved['n'][1]} validasi · {saved['n'][2]} pengujian")
     with st.expander("Konfigurasi model hasil pelatihan"):
         st.dataframe(model_parameter_table(saved["params"],saved["preset"]),hide_index=True,use_container_width=True)
         if saved["vmd"]:st.json(saved["vmd"])
         if saved["ga"]:st.json(saved["ga"])
     tabs=st.tabs(["Evaluasi","Learning curve","Aktual vs prediksi"])
     with tabs[0]:
-        metrics=saved["metrik"][["Periode","Horizon (menit)","RMSE (knot)","MAE (knot)","R²"]].copy()
+        metrics=dated_metrics(saved["metrik"][["Periode","Horizon (menit)","RMSE (knot)","MAE (knot)","R²"]],saved["prediksi"])
         test=metrics[metrics.Periode=="Pengujian"]
         cols=st.columns(3)
         for col,label in zip(cols,["RMSE (knot)","MAE (knot)","R²"]):
             col.metric("Rata-rata "+label,fmt_num(test[label].mean(),3))
-        st.dataframe(metrics,hide_index=True,use_container_width=True)
         if not test.empty:
-            interpretation(f"Pada data pengujian, rata-rata RMSE empat horizon adalah {fmt_num(test['RMSE (knot)'].mean(),3)} knot dan rata-rata MAE sebesar {fmt_num(test['MAE (knot)'].mean(),3)} knot. Rata-rata R² mencapai {fmt_num(test['R²'].mean(),3)}. RMSE lebih peka pada kesalahan besar dibandingkan MAE; R² menunjukkan proporsi variasi pengamatan yang dijelaskan model pada masing-masing horizon.")
-            metric_interpretation(test)
+            interpretation(f"Pada data pengujian, rata-rata RMSE empat horizon adalah {fmt_num(test['RMSE (knot)'].mean(),3)} knot dan rata-rata MAE sebesar {fmt_num(test['MAE (knot)'].mean(),3)} knot. Rata-rata R² antarhorizon mencapai {fmt_num(test['R²'].mean(),3)}.")
+        st.subheader("Evaluasi setiap horizon")
+        st.dataframe(metrics,hide_index=True,use_container_width=True)
+        st.caption("Tanggal target menunjukkan rentang waktu dari pasangan aktual-prediksi yang benar-benar dievaluasi pada setiap horizon.")
+        metric_interpretation(metrics)
         download(metrics,"evaluasi_eksperimen.csv","train_metrics")
         if not saved["ga_history"].empty:
             st.markdown("**Perkembangan optimasi GA**")
@@ -978,6 +1045,7 @@ def evaluation_page():
     with tabs[1]:
         history=saved["loss"].copy();history.index=np.arange(1,len(history)+1)
         st.line_chart(history[["loss","val_loss"]],x_label="Epoch",y_label="Loss (MSE)")
+        st.dataframe(history.reset_index(names="Epoch"),hide_index=True,use_container_width=True)
         loss_interpretation(history)
         download(history.reset_index(names="Epoch"),"learning_curve_eksperimen.csv","train_loss")
     with tabs[2]:
@@ -985,10 +1053,15 @@ def evaluation_page():
         split=st.radio("Periode evaluasi",["Pengujian","Validasi"],horizontal=True,key="train_plot_split")
         horizon=st.selectbox("Jangka waktu prediksi (menit)",HORIZONS,key="train_plot_h")
         selected=f[(f.Periode==split)&(f.Horizon_menit==horizon)].sort_values("Waktu_Target")
+        if not selected.empty:
+            dates=wib_series(selected.Waktu_Target).dt.date
+            choice=st.selectbox("Tanggal target (WIB)",["Seluruh tanggal",*sorted(dates.unique())],key="eval_target_date_"+split+str(horizon))
+            if choice!="Seluruh tanggal":selected=selected.loc[dates==choice]
         chart=selected.set_index("Waktu_Target")[["Aktual_kt","Prediksi_kt"]].rename(columns={"Aktual_kt":"Pengamatan aktual","Prediksi_kt":"Prediksi"})
         utc_line_chart(chart,"Waktu prediksi (WIB)","Kecepatan angin (knot)",[OBS_COLOR,PRED_COLOR])
+        st.dataframe(display_prediction_table(selected),hide_index=True,use_container_width=True)
         actual_interpretation(selected)
-        download(wib_table(f),"prediksi_eksperimen.csv","train_pred_dl")
+        download(wib_table(selected),"prediksi_eksperimen.csv","train_pred_dl")
     def use_trained():
         st.session_state.update(wc_page="Visualisasi Data",visual_mode="Perhitungan lanjutan",advanced_method="Model hasil pelatihan",
                                 advanced_source="Data unggahan pelatihan" if st.session_state.get("trained_blob") is not None else "Data penelitian")
@@ -1002,10 +1075,10 @@ def history_page():
         st.info("Belum ada eksperimen pada sesi ini.")
         st.button("Mulai eksperimen",on_click=go_to,args=("Tinjauan Dataset",),key="history_start")
         return
-    table=pd.DataFrame([{k:v for k,v in row.items() if k!="metrics"} for row in history])
+    table=pd.DataFrame([{k:v for k,v in row.items() if k not in ("metrics","ID")} for row in history])
     st.dataframe(table,hide_index=True,use_container_width=True)
     download(table,"riwayat_eksperimen.csv","history_dl")
-    selected=st.selectbox("Hasil eksperimen",list(range(len(history))),index=len(history)-1,format_func=lambda i:f"{history[i]['Model']} · {history[i]['ID']}")
+    selected=st.selectbox("Hasil eksperimen",list(range(len(history))),index=len(history)-1,format_func=lambda i:f"{history[i]['Model']} · {history[i]['Tanggal (WIB)']} · Eksperimen {i+1}")
     metrics=history[selected]["metrics"]
     st.dataframe(metrics,hide_index=True,use_container_width=True)
     download(metrics,"evaluasi_"+history[selected]["ID"]+".csv","history_detail_dl")
@@ -1068,15 +1141,19 @@ def inference():
         st.warning("Riwayat pengamatan belum cukup lengkap untuk prediksi.");return
     digest=hashlib.sha256(blob).hexdigest()
     st.caption(f"{len(df):,} baris · {len(valid):,} jendela input valid")
-    dates=sorted({wib_time(df.timestamp.iloc[i]).date() for i in valid})
+    dates=sorted({wib_time(t).date() for t in df.timestamp})
+    valid_by_time={pd.Timestamp(df.timestamp.iloc[i]):i for i in valid}
+    latest_valid=max(valid_by_time)
     c1,c2=st.columns(2)
-    day=c1.date_input("Tanggal pengamatan (WIB)",dates[-1],min_value=dates[0],max_value=dates[-1],key="calc_day_"+digest)
-    indices=[i for i in valid if wib_time(df.timestamp.iloc[i]).date()==day]
-    if not indices:
-        st.warning("Tidak ada pengamatan yang memenuhi syarat pada tanggal ini.");return
-    i=c2.selectbox("Jam pengamatan (WIB)",indices,index=len(indices)-1,
-                   format_func=lambda k:fmt_wib(df.timestamp.iloc[k]),key="calc_time_"+digest+str(day))
-    when=df.timestamp.iloc[i]
+    day=c1.date_input("Tanggal acuan prediksi (WIB)",wib_time(latest_valid).date(),min_value=dates[0],max_value=dates[-1],key="calc_day_"+digest)
+    slots=daily_time_slots(day)
+    when=c2.selectbox("Jam acuan prediksi (WIB)",slots,index=default_time_slot(slots,valid_by_time),
+                      format_func=fmt_wib,key="calc_clock_"+digest+str(day))
+    if when not in valid_by_time:
+        st.warning(f"Data input pada {fmt_date(when)} belum tersedia atau belum memenuhi syarat model. Waktu acuan valid terakhir: {fmt_date(latest_valid)}.")
+        return
+    i=valid_by_time[when]
+    st.caption(f"Waktu prediksi: {fmt_date(when+pd.Timedelta(minutes=min(HORIZONS)))} – {fmt_date(when+pd.Timedelta(minutes=max(HORIZONS)))}.")
     compare=False if use_trained else st.checkbox("Bandingkan semua model",key="advanced_all")
     models=list(MODELS) if compare else [model]
     sig=(digest,str(when),tuple(models),trained["run_id"] if use_trained else "final")
@@ -1098,9 +1175,9 @@ def inference():
         one=result[result.Model==model]
         if len(models)>1:plot_forecast(result)
         else:prediction_chart(one)
-        forecast_interpretation(result)
-        forecast_cards(one)
         actual_interpretation(result)
+        forecast_cards(one)
+        forecast_interpretation(result)
         forecast_table(result,"calc")
 
 
@@ -1174,14 +1251,15 @@ def select_forecast_day(periods, archive, key):
     observed = daily.loc[daily.target_aktual_kt.notna(), "timestamp"]
     saved = archive.loc[wib_series(archive.Waktu_Prediksi).dt.date==day, "Waktu_Prediksi"] if not archive.empty else pd.Series([], dtype="datetime64[ns]")
     available = pd.concat([observed, saved], ignore_index=True).dropna()
-    slots = sorted(pd.Timestamp(t) for t in available.unique())
-    if not slots:
-        st.info("Tidak ada pengamatan atau prediksi tersimpan pada tanggal ini.")
-        return None, latest
+    available_times = {pd.Timestamp(t) for t in available.unique()}
+    slots = daily_time_slots(day)
     with col2:
-        origin = st.selectbox("Jam pengamatan (WIB)", slots, index=len(slots)-1,
+        origin = st.selectbox("Jam acuan prediksi (WIB)", slots, index=default_time_slot(slots,available_times),
                               format_func=fmt_wib,
-                              key=key+"_available_time_"+str(day))
+                              key=key+"_clock_"+str(day))
+    if origin not in available_times:
+        st.warning(f"Data pengamatan pada {fmt_date(origin)} belum tersedia. Data penelitian terakhir: {fmt_date(latest)}. Untuk waktu lain, gunakan unggah CSV pada Perhitungan lanjutan.")
+        return None, latest
     st.caption(f"Prediksi dari waktu acuan ini: {fmt_date(origin + pd.Timedelta(minutes=min(HORIZONS)))} – {fmt_date(origin + pd.Timedelta(minutes=max(HORIZONS)))}.")
     return pd.Timestamp(origin), latest
 
@@ -1281,9 +1359,9 @@ def forecast_by_time(periods):
         prediction_chart(f)
         if not f.Aktual_kt.notna().any():
             st.caption("Pengamatan aktual pada waktu target belum tersedia.")
-    forecast_interpretation(f)
     actual_interpretation(f)
     forecast_cards(f)
+    forecast_interpretation(f)
     with st.expander("Rincian dan unduh hasil prediksi"):
         forecast_table(f,"forecast_by_time")
 
@@ -1385,8 +1463,20 @@ def comparison():
         idx=values.idxmax() if metric=="R2" else values.idxmin()
         unit="" if metric=="R2" else " knot"
         interpretation(f"{d.loc[idx,'Model']} pada {d.loc[idx,'Horizon_menit']} menit memberikan nilai {metric.replace('R2','R²')} terbaik ({fmt_num(values.loc[idx],4)}{unit}).")
-    st.dataframe(d,hide_index=True,use_container_width=True)
-    download(d,f"evaluasi_{split}.csv","cmp_metrics")
+    frames=[]
+    period_name="Validasi" if split=="validation" else "Pengujian"
+    for model in models:
+        path=A/"models"/model/"prediksi_validation.csv" if split=="validation" else R/f"prediksi_testing_{model}.csv"
+        if path.is_file():
+            try:
+                f=pd.read_csv(path,usecols=["Waktu_Target","Horizon_menit","Aktual_kt","Prediksi_kt"])
+                f["Model"]=model;f["Periode"]=period_name;frames.append(f)
+            except (ValueError,OSError):pass
+    with_dates=d.assign(Periode=period_name)
+    with_dates=dated_metrics(with_dates,pd.concat(frames,ignore_index=True) if frames else None)
+    with_dates=with_dates.rename(columns={"Horizon_menit":"Jangka prediksi (menit)","RMSE":"RMSE (knot)","MAE":"MAE (knot)","R2":"R²","Jumlah_Sampel":"Jumlah sampel"})
+    st.dataframe(with_dates,hide_index=True,use_container_width=True)
+    download(with_dates,f"evaluasi_{split}.csv","cmp_metrics")
 
 def historical():
     st.subheader("Perbandingan pengamatan dan prediksi")
@@ -1420,9 +1510,9 @@ def historical():
     p=df.pivot(index="Waktu_Target",columns="Model",values="Prediksi_kt")
     p.insert(0,"Pengamatan",actual["min"])
     utc_line_chart(p,"Waktu pengamatan (WIB)","Kecepatan angin (knot)")
-    actual_interpretation(df)
     table=wib_table(df)
-    st.dataframe(table,hide_index=True,use_container_width=True)
+    st.dataframe(display_prediction_table(df),hide_index=True,use_container_width=True)
+    actual_interpretation(df)
     download(table,"aktual_prediksi.csv","his_dl")
 
 def configuration():
@@ -1440,8 +1530,8 @@ def configuration():
     if hist is not None:
         cols=[k for k in ("loss","val_loss") if k in hist]
         if cols:st.line_chart(hist.set_index("Epoch")[cols] if "Epoch" in hist else hist[cols],y_label="Loss")
-        loss_interpretation(hist)
         st.dataframe(hist,hide_index=True,use_container_width=True)
+        loss_interpretation(hist)
         download(hist,"riwayat_pelatihan.csv","cfg_hist")
     if "GA-" in m:
         st.subheader("Optimasi Genetic Algorithm")
@@ -1456,8 +1546,8 @@ def configuration():
             if (p/img).is_file():st.image(str(p/img),caption=caption,use_container_width=True)
         g=csv_file(p/"riwayat_generasi.csv",quiet=True)
         if g is not None:
-            ga_interpretation(g,"Best_RMSE_Global")
             st.dataframe(g,hide_index=True,use_container_width=True)
+            ga_interpretation(g,"Best_RMSE_Global")
 
 def archive_interpretation(item, df):
     if df is None or df.empty:return
