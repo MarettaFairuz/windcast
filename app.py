@@ -1,4 +1,4 @@
-"""WindCast 3.5 — antarmuka publik dan ruang penelitian.
+"""WindCast 3.8 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -131,6 +131,98 @@ def wib_table(frame):
 
 def fmt_num(value, digits=1):
     return f"{float(value):,.{digits}f}".replace(",", "@").replace(".", ",").replace("@", ".") if pd.notna(value) and np.isfinite(float(value)) else "—"
+
+
+def interpretation(message):
+    """Render data-derived commentary directly below the corresponding result."""
+    if message:
+        st.markdown(f'<div class="wc-callout">{escape(str(message))}</div>',unsafe_allow_html=True)
+
+def finite_values(values):
+    return pd.to_numeric(values,errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
+
+def forecast_interpretation(frame, observed=None):
+    if frame is None or frame.empty:return
+    f=frame.copy()
+    f["Prediksi_kt"]=pd.to_numeric(f.Prediksi_kt,errors="coerce").replace([np.inf,-np.inf],np.nan)
+    f=f.dropna(subset=["Prediksi_kt"]).sort_values("Horizon_menit").reset_index(drop=True)
+    if f.empty:return
+    if f.Model.nunique()>1:
+        spread=f.groupby("Horizon_menit").Prediksi_kt.agg(["min","max"])
+        spread["selisih"]=spread["max"]-spread["min"]
+        h=spread.selisih.idxmax()
+        interpretation(f"Perbedaan prediksi antar model terbesar pada {h} menit, yaitu {fmt_num(spread.loc[h,'selisih'],2)} knot.")
+        return
+    v=f.Prediksi_kt
+    last=f.iloc[-1]
+    time=fmt_wib(last.Waktu_Target)
+    if len(v)==1:
+        msg=f"Kecepatan angin diperkirakan {fmt_num(v.iloc[-1],2)} knot pada {time}."
+    elif v.max()-v.min()<.01:
+        msg=f"Kecepatan angin diperkirakan relatif stabil di sekitar {fmt_num(v.iloc[-1],2)} knot hingga {time}."
+    elif np.all(np.diff(v)<=0):
+        msg=f"Kecepatan angin diperkirakan menurun hingga {fmt_num(v.iloc[-1],2)} knot pada {time}."
+    elif np.all(np.diff(v)>=0):
+        msg=f"Kecepatan angin diperkirakan meningkat hingga {fmt_num(v.iloc[-1],2)} knot pada {time}."
+    else:
+        hi=f.loc[v.idxmax()]
+        msg=f"Kecepatan angin diperkirakan berfluktuasi, dengan nilai tertinggi {fmt_num(hi.Prediksi_kt,2)} knot pada {fmt_wib(hi.Waktu_Target)}."
+    interpretation(msg)
+
+def actual_interpretation(frame):
+    if frame is None or frame.empty or not {"Aktual_kt","Prediksi_kt"}.issubset(frame):return
+    results=[]
+    groups=frame.groupby("Model",sort=False) if "Model" in frame else [("",frame)]
+    for name,f in groups:
+        pair=f[["Aktual_kt","Prediksi_kt"]].apply(pd.to_numeric,errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
+        if not pair.empty:
+            results.append((name,len(pair),(pair.Prediksi_kt-pair.Aktual_kt).abs().mean(),len(f)))
+    if not results:return
+    if len(results)>1:
+        errors=[r[2] for r in results]
+        interpretation(f"MAE antar model berkisar {fmt_num(min(errors),2)}–{fmt_num(max(errors),2)} knot berdasarkan pasangan data aktual yang tersedia.")
+    else:
+        name,n,mae,total=results[0]
+        prefix=f"{name}: " if "Model" in frame and frame.Model.nunique()>1 else ""
+        msg=f"{prefix}Rata-rata selisih absolut prediksi terhadap pengamatan adalah {fmt_num(mae,2)} knot."
+        if n<total:msg+=f" Dihitung dari {n:,} pasangan data yang tersedia."
+        interpretation(msg)
+
+def series_interpretation(series, label="Kecepatan angin"):
+    if isinstance(series,pd.DataFrame):series=series.iloc[:,0]
+    v=finite_values(series)
+    if v.empty:return
+    interpretation(f"{label} mencapai {fmt_num(v.max(),2)} knot pada {fmt_date(v.idxmax())}, dengan rata-rata {fmt_num(v.mean(),2)} knot.")
+
+def metric_interpretation(frame, metric="RMSE (knot)", horizon="Horizon (menit)", period="Periode"):
+    if frame is None or frame.empty or metric not in frame or horizon not in frame:return
+    groups=frame.groupby(period,sort=False) if period in frame else [("",frame)]
+    messages=[]
+    for label,g in groups:
+        v=finite_values(g[metric])
+        if v.empty:continue
+        best=v.idxmax() if metric in ("R2","R²") else v.idxmin()
+        unit="" if metric in ("R2","R²") else " knot"
+        prefix=f"{label}: " if label else ""
+        messages.append(f"{prefix}{metric.replace('R2','R²')} terbaik pada {g.loc[best,horizon]} menit ({fmt_num(v.loc[best],4)}{unit}).")
+    interpretation(" ".join(messages))
+
+def loss_interpretation(history):
+    if history is None or "val_loss" not in history:return
+    vals=finite_values(history.val_loss)
+    if vals.empty:return
+    idx=vals.idxmin()
+    epoch=history.loc[idx,"Epoch"] if "Epoch" in history else history.index.get_loc(idx)+1
+    interpretation(f"Validation loss terendah tercapai pada epoch {epoch}, sebesar {fmt_num(vals.loc[idx],6)}.")
+
+def ga_interpretation(frame, column):
+    if frame is None or column not in frame:return
+    f=frame.sort_values("Generasi") if "Generasi" in frame else frame
+    v=finite_values(f[column])
+    if v.empty:return
+    idx=v.idxmin()
+    gen=f.loc[idx,"Generasi"] if "Generasi" in f else f.index.get_loc(idx)+1
+    interpretation(f"RMSE validasi terbaik selama optimasi adalah {fmt_num(v.loc[idx],4)} knot pada generasi {gen}.")
 
 def category(value):
     if not pd.notna(value) or not np.isfinite(float(value)) or float(value) < 0:
@@ -318,10 +410,10 @@ def home():
         with st.container(border=True):
             st.subheader("Tren kecepatan angin")
             plot_forecast(f, data, origin)
-            st.caption("Grafik memperlihatkan pengamatan 24 jam sebelum waktu prediksi (jika tersedia) dan perkiraan dua jam berikutnya.")
+            forecast_interpretation(f, row.get("target_aktual_kt") if row is not None else None)
     else:
         st.info("Prakiraan belum bisa ditampilkan. Data hasil penelitian sedang disiapkan.")
-    st.markdown('<div class="wc-callout">Sumber data: METAR Juanda (OGIMET). WindCast menggunakan data pengamatan historis untuk prediksi 30–120 menit; bukan layanan meteorologi resmi.</div>', unsafe_allow_html=True)
+    st.caption("Sumber data: METAR Juanda (OGIMET).")
 
 @st.cache_data(show_spinner=False, max_entries=5)
 def prepare_data(blob, meta):
@@ -477,12 +569,9 @@ def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=Non
             for j,h in enumerate(HORIZONS):
                 errors=pred[:,j]-actual[:,j]
                 ss=np.sum((actual[:,j]-actual[:,j].mean())**2)
-                nonzero=actual[:,j]!=0
                 metrics.append({"Periode":split,"Horizon (menit)":h,"RMSE (knot)":float(np.sqrt(np.mean(errors**2))),
                                 "MAE (knot)":float(np.mean(np.abs(errors))),
-                                "R²":float(1-np.sum(errors**2)/ss) if ss>0 else np.nan,
-                                "MAPE (%)":float(np.mean(np.abs(errors[nonzero]/actual[nonzero,j]))*100) if nonzero.any() else np.nan,
-                                "N":len(actual),"N MAPE":int(nonzero.sum())})
+                                "R²":float(1-np.sum(errors**2)/ss) if ss>0 else np.nan})
                 for k,i in enumerate(indices):
                     origin=df.timestamp.iloc[i]
                     rows.append({"Periode":split,"Model":label,"Waktu_Prediksi":origin,"Waktu_Target":origin+pd.Timedelta(minutes=h),
@@ -611,10 +700,14 @@ def dataset_review():
             st.altair_chart(alt.Chart(hist).mark_bar(color="#128B99").encode(
                 x=alt.X("Awal:Q",bin="binned",title="Kecepatan angin (knot)"),x2="Akhir:Q",
                 y=alt.Y("Frekuensi:Q",title="Frekuensi")),use_container_width=True)
+            most=int(np.argmax(counts))
+            interpretation(f"Pengamatan terbanyak berada pada kelas {fmt_num(edges[most],2)}–{fmt_num(edges[most+1],2)} knot, dengan {counts[most]:,} pengamatan.")
             box_data=pd.DataFrame({"Kecepatan (knot)":v if len(v)<=5000 else v.sample(5000,random_state=42)})
             st.altair_chart(alt.Chart(box_data).mark_boxplot(color="#2563B5",size=45).encode(
                 x=alt.X("Kecepatan (knot):Q",title="Kecepatan angin (knot)")),use_container_width=True)
             if len(v)>5000:st.caption("Boxplot menggunakan sampel acak 5.000 pengamatan; statistik ringkas dan histogram memakai seluruh pengamatan valid.")
+            bv=box_data.iloc[:,0]; q1,q3=bv.quantile([.25,.75]); iqr=q3-q1
+            interpretation(f"Separuh data berada di antara {fmt_num(q1,2)} dan {fmt_num(q3,2)} knot. Sebanyak {int(((bv<q1-1.5*iqr)|(bv>q3+1.5*iqr)).sum()):,} titik berada di luar batas 1,5 IQR (bukan otomatis kesalahan pengamatan).")
         with st.container(border=True):
             st.subheader("Pola temporal angin")
             period=st.radio("Resolusi grafik",["Rata-rata harian (seluruh periode)","Interval 30 menit (7 hari terakhir)"],horizontal=True,key="review_resolution")
@@ -628,6 +721,7 @@ def dataset_review():
                     series.index=series.index.tz_convert("UTC")
                 else:series=series.loc[series.index>=series.index.max()-pd.Timedelta(days=7)]
                 utc_line_chart(series,"Waktu pengamatan (WIB)","Kecepatan angin (knot)",["#087E8B"])
+                series_interpretation(series, "Rata-rata harian" if period.startswith("Rata-rata") else "Kecepatan angin pada periode terpilih")
     with st.container(border=True):
         st.subheader("Hubungan antarvariabel")
         candidates=[f for f in meta["fitur_full_model"] if f in raw]
@@ -644,6 +738,10 @@ def dataset_review():
                 color=alt.Color("Korelasi:Q",scale=alt.Scale(domain=[-1,0,1],range=["#D97706","#F4F7FA","#087E8B"])),
                 tooltip=["Variabel 1","Variabel 2",alt.Tooltip("Korelasi:Q",format=".3f")]),use_container_width=True)
             st.caption("Korelasi Pearson dihitung pada fitur siap model (sebagian telah diskalakan). Nilai kosong dapat muncul pada variabel konstan.")
+            relation=corr["Angin aktual (kt)"].drop("Angin aktual (kt)").dropna()
+            if not relation.empty:
+                feature=relation.abs().idxmax(); val=relation.loc[feature]
+                interpretation(f"{feature} memiliki korelasi linear terkuat dengan angin aktual (r = {fmt_num(val,3)}).")
             with st.expander("Matriks korelasi"):
                 st.dataframe(corr.round(3),use_container_width=True)
         else:st.info("Pilih minimal satu fitur untuk dibandingkan dengan angin aktual.")
@@ -651,7 +749,7 @@ def dataset_review():
         st.subheader("Konfigurasi data pemodelan")
         split_name=st.selectbox("Proporsi latih / validasi / uji (%)",list(SPLIT_OPTIONS),key="review_split")
         split=SPLIT_OPTIONS[split_name]
-        st.caption("Pembagian berdasarkan urutan waktu. Jendela 48 pengamatan dan empat target tidak melintasi batas bagian. Scaler penelitian digunakan tetap; evaluasi web terpisah dari evaluasi final notebook.")
+        st.caption("Pembagian secara kronologis, tanpa jendela melintasi batas bagian. Scaler penelitian tetap digunakan.")
         if missing:return
         try:
             df,x,valid=prepare_data(blob,meta)
@@ -820,21 +918,24 @@ def training_page():
         if saved["ga"]:st.json(saved["ga"])
     tabs=st.tabs(["Evaluasi","Learning curve","Aktual vs prediksi"])
     with tabs[0]:
-        metrics=saved["metrik"]
+        metrics=saved["metrik"][["Periode","Horizon (menit)","RMSE (knot)","MAE (knot)","R²"]].copy()
         test=metrics[metrics.Periode=="Pengujian"]
         cols=st.columns(3)
         for col,label in zip(cols,["RMSE (knot)","MAE (knot)","R²"]):
             col.metric("Rata-rata "+label,fmt_num(test[label].mean(),3))
         st.dataframe(metrics,hide_index=True,use_container_width=True)
-        st.caption("MAPE tambahan dihitung hanya untuk aktual bukan nol; metrik utama penelitian: RMSE, MAE, R².")
+        if not test.empty:
+            metric_interpretation(test)
         download(metrics,"evaluasi_eksperimen.csv","train_metrics")
         if not saved["ga_history"].empty:
             st.markdown("**Perkembangan optimasi GA**")
             st.line_chart(saved["ga_history"].set_index("Generasi")[["RMSE validasi terbaik (knot)"]])
+            ga_interpretation(saved["ga_history"],"RMSE validasi terbaik (knot)")
             download(saved["ga_history"],"riwayat_ga_eksperimen.csv","train_ga")
     with tabs[1]:
         history=saved["loss"].copy();history.index=np.arange(1,len(history)+1)
         st.line_chart(history[["loss","val_loss"]],x_label="Epoch",y_label="Loss (MSE)")
+        loss_interpretation(history)
         download(history.reset_index(names="Epoch"),"learning_curve_eksperimen.csv","train_loss")
     with tabs[2]:
         f=saved["prediksi"]
@@ -843,6 +944,7 @@ def training_page():
         selected=f[(f.Periode==split)&(f.Horizon_menit==horizon)].sort_values("Waktu_Target")
         chart=selected.set_index("Waktu_Target")[["Aktual_kt","Prediksi_kt"]].rename(columns={"Aktual_kt":"Pengamatan aktual","Prediksi_kt":"Prediksi"})
         utc_line_chart(chart,"Waktu prediksi (WIB)","Kecepatan angin (knot)",[OBS_COLOR,PRED_COLOR])
+        actual_interpretation(selected)
         download(wib_table(f),"prediksi_eksperimen.csv","train_pred_dl")
     def use_trained():
         st.session_state.update(wc_page="Visualisasi Data",visual_mode="Perhitungan lanjutan",advanced_method="Model hasil pelatihan",
@@ -937,7 +1039,9 @@ def inference():
         one=result[result.Model==model]
         if len(models)>1:plot_forecast(result)
         else:prediction_chart(one)
+        forecast_interpretation(result)
         forecast_cards(one)
+        actual_interpretation(result)
         forecast_table(result,"calc")
 
 
@@ -1116,10 +1220,10 @@ def forecast_by_time(periods):
     f=fill_known_actuals(f,periods)
     with st.container(border=True):
         prediction_chart(f)
-        if f.Aktual_kt.notna().any():
-            st.caption("Garis prediksi dibandingkan dengan pengamatan aktual pada waktu target yang sama.")
-        else:
-            st.caption("Hanya hasil prediksi ditampilkan karena pengamatan aktual pada waktu target belum tersedia.")
+        if not f.Aktual_kt.notna().any():
+            st.caption("Pengamatan aktual pada waktu target belum tersedia.")
+    forecast_interpretation(f)
+    actual_interpretation(f)
     forecast_cards(f)
     with st.expander("Rincian dan unduh hasil prediksi"):
         forecast_table(f,"forecast_by_time")
@@ -1143,6 +1247,7 @@ def history_by_day(periods):
     st.markdown("### Kecepatan angin teramati")
     utc_line_chart(daily.set_index("timestamp").rename(columns={"target_aktual_kt":"Kecepatan angin"}),
                    "Waktu pengamatan (WIB)","Kecepatan angin (knot)",[OBS_COLOR])
+    series_interpretation(daily.set_index("timestamp")["target_aktual_kt"])
     with st.expander("Rincian pengamatan"):
         table=wib_table(daily).rename(columns={"target_aktual_kt":"Kecepatan angin (knot)"})
         st.dataframe(table,hide_index=True,use_container_width=True)
@@ -1168,6 +1273,7 @@ def indicators():
     if f is not None:
         st.write("Prediksi berdasarkan pengamatan **"+fmt_date(f.Waktu_Prediksi.iloc[0])+"**")
         forecast_cards(f)
+        forecast_interpretation(f)
     for name, bounds, color, message, recommendation in [
         ("Normal","Kurang dari 15 knot","#10806a","Kecepatan angin berada pada kategori normal WindCast.",
          "Tetap pantau informasi cuaca resmi (METAR dan TAF) serta kondisi angin sebelum keberangkatan maupun pendaratan."),
@@ -1196,16 +1302,25 @@ def comparison():
             row=summary.loc[summary.Model==selected].iloc[0]
             c=st.columns(3);c[0].metric("Model terpilih",selected);c[1].metric("RMSE model terpilih",fmt_num(row.Mean_RMSE,4)+" kt");c[2].metric("MAE model terpilih",fmt_num(row.Mean_MAE,4)+" kt")
         st.bar_chart(summary.sort_values("Mean_RMSE").set_index("Model")["Mean_RMSE"],color="#0c92a4",y_label="Rata-rata RMSE (knot)")
+        ranks=finite_values(summary["Mean_RMSE"])
+        if not ranks.empty:
+            idx=ranks.idxmin()
+            interpretation(f"Pada data {'validasi' if split=='validation' else 'pengujian'}, {summary.loc[idx,'Model']} memiliki rata-rata RMSE paling rendah ({fmt_num(ranks.loc[idx],4)} knot).")
         st.dataframe(summary,hide_index=True,use_container_width=True)
         download(summary,f"ringkasan_{split}.csv","cmp_summary")
     if df is None:return
-    st.caption("RMSE dan MAE mengukur kesalahan prediksi; semakin kecil semakin baik. R² mengukur daya jelas model. Model dipilih hanya dari validation.")
+    st.caption("Model final dipilih berdasarkan validasi.")
     models=st.multiselect("Model",MODELS,default=list(MODELS),key="cmp_models")
     metric=st.radio("Metrik evaluasi",["RMSE","MAE","R2"],horizontal=True,key="cmp_metric")
     d=df[df.Model.isin(models)]
     if d.empty:return
     chart=d.pivot(index="Horizon_menit",columns="Model",values=metric).sort_index()
     st.line_chart(chart,x_label="Waktu perkiraan (menit)",y_label=metric+(" (knot)" if metric!="R2" else ""))
+    values=finite_values(d[metric])
+    if not values.empty:
+        idx=values.idxmax() if metric=="R2" else values.idxmin()
+        unit="" if metric=="R2" else " knot"
+        interpretation(f"{d.loc[idx,'Model']} pada {d.loc[idx,'Horizon_menit']} menit memberikan nilai {metric.replace('R2','R²')} terbaik ({fmt_num(values.loc[idx],4)}{unit}).")
     st.dataframe(d,hide_index=True,use_container_width=True)
     download(d,f"evaluasi_{split}.csv","cmp_metrics")
 
@@ -1241,6 +1356,7 @@ def historical():
     p=df.pivot(index="Waktu_Target",columns="Model",values="Prediksi_kt")
     p.insert(0,"Pengamatan",actual["min"])
     utc_line_chart(p,"Waktu pengamatan (WIB)","Kecepatan angin (knot)")
+    actual_interpretation(df)
     table=wib_table(df)
     st.dataframe(table,hide_index=True,use_container_width=True)
     download(table,"aktual_prediksi.csv","his_dl")
@@ -1260,6 +1376,7 @@ def configuration():
     if hist is not None:
         cols=[k for k in ("loss","val_loss") if k in hist]
         if cols:st.line_chart(hist.set_index("Epoch")[cols] if "Epoch" in hist else hist[cols],y_label="Loss")
+        loss_interpretation(hist)
         st.dataframe(hist,hide_index=True,use_container_width=True)
         download(hist,"riwayat_pelatihan.csv","cfg_hist")
     if "GA-" in m:
@@ -1274,7 +1391,50 @@ def configuration():
         for img, caption in [("konvergensi_ga.png","Perkembangan optimasi GA"),("konvergensi_rmse.png","Perkembangan nilai RMSE")]:
             if (p/img).is_file():st.image(str(p/img),caption=caption,use_container_width=True)
         g=csv_file(p/"riwayat_generasi.csv",quiet=True)
-        if g is not None:st.dataframe(g,hide_index=True,use_container_width=True)
+        if g is not None:
+            ga_interpretation(g,"Best_RMSE_Global")
+            st.dataframe(g,hide_index=True,use_container_width=True)
+
+def archive_interpretation(item, df):
+    if df is None or df.empty:return
+    if item=="Generalisasi" and "RMSE_Gap" in df:
+        gap=finite_values(df.RMSE_Gap)
+        if not gap.empty:
+            i=gap.abs().idxmin()
+            interpretation(f"{df.loc[i,'Model']} memiliki selisih RMSE validasi dan pengujian paling kecil secara absolut ({fmt_num(abs(gap.loc[i]),4)} knot).")
+    elif item=="Studi ablation" and "Improvement_pct" in df:
+        messages=[]
+        for split,g in df.groupby("Dataset",sort=False):
+            v=finite_values(g.Improvement_pct)
+            if not v.empty:
+                i=v.idxmax()
+                messages.append(f"{split}: perubahan RMSE paling menguntungkan pada perbandingan {g.loc[i,'Reference']} dan {g.loc[i,'Comparison']} ({fmt_num(v.loc[i],2)}%).")
+        interpretation(" ".join(messages))
+    elif item=="Karakteristik pelatihan" and "Best_Epoch" in df:
+        v=finite_values(df.Best_Epoch)
+        if not v.empty:
+            interpretation(f"Epoch terbaik antar model berada pada rentang {int(v.min())}–{int(v.max())}.")
+    elif item=="Indikasi overfitting" and "RMSE_Gap" in df:
+        v=finite_values(df.RMSE_Gap)
+        if not v.empty:
+            i=v.idxmax()
+            interpretation(f"Selisih RMSE pengujian terhadap validasi terbesar adalah {fmt_num(v.loc[i],4)} knot pada {df.loc[i,'Model']}. Selisih ini belum cukup untuk menyimpulkan overfitting.")
+    elif item=="Distribusi data" and {"Dataset","mean","std"}.issubset(df):
+        v=finite_values(df["mean"])
+        if not v.empty:
+            interpretation(f"Rata-rata kecepatan angin tertinggi terdapat pada dataset {df.loc[v.idxmax(),'Dataset']} ({fmt_num(v.max(),2)} knot).")
+    elif item=="Korelasi IMF" and "Korelasi" in df:
+        v=finite_values(df.Korelasi)
+        if not v.empty:
+            i=v.abs().idxmax()
+            interpretation(f"Korelasi terkuat secara absolut pada tabel ini adalah {df.loc[i,'Fitur']} ({df.loc[i,'Dataset']}, {df.loc[i,'Horizon_menit']} menit), dengan r = {fmt_num(v.loc[i],3)}.")
+    elif item=="Kontribusi VMD–BiLSTM" and {"VMD-GA-BiLSTM","GA-BiLSTM","Horizon_menit"}.issubset(df):
+        a=pd.to_numeric(df["VMD-GA-BiLSTM"],errors="coerce")
+        b=pd.to_numeric(df["GA-BiLSTM"],errors="coerce")
+        valid=finite_values(a-b)
+        if not valid.empty:
+            interpretation(f"Pada {int((valid<0).sum())} dari {len(valid)} horizon, VMD-GA-BiLSTM memperoleh RMSE lebih rendah daripada GA-BiLSTM.")
+
 
 def research_analysis():
     st.subheader("Analisis lanjutan")
@@ -1286,6 +1446,7 @@ def research_analysis():
     df=csv_file(R/mapping[item])
     if df is not None:
         st.dataframe(wib_table(df),hide_index=True,use_container_width=True)
+        archive_interpretation(item,df)
         download(wib_table(df),mapping[item],"analysis_dl")
     with st.expander("Grafik hasil penelitian"):
         images=sorted(R.glob("*.png"))
