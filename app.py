@@ -1,4 +1,4 @@
-"""WindCast 4.1 — antarmuka publik dan ruang penelitian.
+"""WindCast 4.2 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -537,10 +537,47 @@ def experimental_vmd(part,meta,vm,vmd_batch):
         raise ValueError("Jendela VMD yang konvergen kurang dari 20 pada salah satu bagian data.")
     return np.concatenate(out),Y[good],idx[good],actual[good]
 
-def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=None,ga=None,split=(70,15,15)):
+def fit_experiment_scaling(df,x,meta,split):
+    """Refit affine normalization solely from rows available within training.
+    Input CSV uses the original research feature encoding and scale.
+    Preprocessing upstream of the provided CSV is not repeated.
+    """
+    stop=split_boundaries(len(df),split)[1]
+    if stop<1:raise ValueError("Data training kosong.")
+    timestamp=pd.to_datetime(df.timestamp,utc=True)
+    available=pd.to_datetime(df.tersedia_sejak,utc=True)
+    mask=(available.iloc[:stop].notna() & (available.iloc[:stop]<=timestamp.iloc[stop-1])).to_numpy()
+    mask &= pd.to_numeric(df.gap_panjang.iloc[:stop],errors="coerce").eq(0).to_numpy()
+    indices=[meta["fitur_full_model"].index(c) for c in meta["fitur_diskalakan"]]
+    values=np.asarray(x[:stop,indices],dtype=np.float64)
+    valid=mask & np.isfinite(values).all(axis=1)
+    if not valid.any():raise ValueError("Fitur training valid tidak tersedia untuk normalisasi.")
+    mean=values[valid].mean(axis=0)
+    std=values[valid].std(axis=0)
+    std=np.where(std>0,std,1.)
+    actual=pd.to_numeric(df.target_aktual_kt.iloc[:stop],errors="coerce").to_numpy(dtype=float)
+    y=actual[mask & np.isfinite(actual) & (actual>=0)]
+    if not len(y):raise ValueError("Target training valid tidak tersedia.")
+    lo,hi=float(y.min()),float(y.max())
+    scale=1./(hi-lo) if hi>lo else 1.
+    return {"indices":indices,"mean":mean.tolist(),"std":std.tolist(),
+            "target":{"method":"minmax","data_min":[lo],"data_max":[hi],"data_range":[hi-lo],"scale":[scale],"min":[-lo*scale]}}
+
+def apply_experiment_scaling(x,scaler):
+    if scaler is None:return x
+    out=np.array(x,dtype=np.float32,copy=True)
+    idx=scaler["indices"]
+    out[...,idx]=(out[...,idx]-np.asarray(scaler["mean"]))/np.asarray(scaler["std"])
+    return out
+
+def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=None,ga=None,split=(70,15,15),refit=False):
     """Train on chronological experimental partitions, never overwrite research artifacts."""
     from engine import import_sources, inverse_target
     import tensorflow as tf
+    scaler=fit_experiment_scaling(df,x,meta,split) if refit else None
+    if scaler is not None:
+        x=apply_experiment_scaling(x,scaler)
+        meta={**meta,"scaler_y":scaler["target"]}
     parts=experimental_windows(df,x,valid,meta,limit,split=split)
     use_vmd=preset.startswith("VMD-")
     lstm,bilstm,vmd_batch=import_sources(A,use_vmd)
@@ -639,7 +676,7 @@ def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=Non
         return {"prediksi":pd.DataFrame(rows),"metrik":pd.DataFrame(metrics),"loss":pd.DataFrame(hist.history),
                 "n":[len(Xtr),len(Xva),len(Xte)],"params":final_params,"preset":preset,"label":label,
                 "weights":weights,"input_shape":tuple(Xtr.shape[1:]),"vmd":dict(vm["config"]) if use_vmd else None,
-                "ga_history":pd.DataFrame(ga_history),"ga":ga}
+                "ga_history":pd.DataFrame(ga_history),"ga":ga,"experiment_scaler":scaler}
     finally:
         tf.keras.backend.clear_session()
 
@@ -648,6 +685,10 @@ def predict_experiment(result, x, when, meta):
     """Reconstruct session model using its own architecture, learned weights and VMD settings."""
     from engine import import_sources, inverse_target
     import tensorflow as tf
+    scaler=result.get("experiment_scaler")
+    if scaler is not None:
+        x=apply_experiment_scaling(x,scaler)
+        meta={**meta,"scaler_y":scaler["target"]}
     use_vmd=result["vmd"] is not None
     lstm,bilstm,vmd_batch=import_sources(A,use_vmd)
     if use_vmd:
@@ -701,13 +742,15 @@ def dataset_quality(raw,meta):
 def confirm_dataset(source,blob,sample,meta,missing):
     with st.container(border=True):
         st.subheader("Konfigurasi data pemodelan")
-        if source=="Data penelitian":
-            split_name="70 / 15 / 15"
-            st.write("**Pembagian penelitian:** 70% training · 15% validation · 15% testing")
-        else:
-            split_name=st.selectbox("Proporsi latih / validasi / uji (%)",list(SPLIT_OPTIONS),key="review_split_upload")
+        split_name=st.selectbox("Proporsi latih / validasi / uji (%)",list(SPLIT_OPTIONS),key="review_split_"+source,
+                               format_func=lambda v:v+" — Konfigurasi penelitian" if v=="70 / 15 / 15" and source=="Data penelitian" else v)
         split=SPLIT_OPTIONS[split_name]
-        st.caption("Pembagian kronologis tanpa jendela melintasi batas bagian. Scaler penelitian tetap digunakan.")
+        refit=source!="Data penelitian" or split!=(70,15,15)
+        st.caption("Pembagian kronologis tanpa jendela melintasi batas bagian.")
+        if refit:
+            st.caption("Normalisasi disesuaikan hanya dari bagian training terpilih; preprocessing sumber tetap digunakan.")
+        if source=="Data penelitian" and split!=(70,15,15):
+            st.caption("Pembagian alternatif mengubah batas validasi dan pengujian asli. Hasilnya adalah eksperimen terpisah, bukan pengujian independen model final penelitian.")
         if missing:return
         try:
             if source=="Data penelitian":
@@ -717,22 +760,27 @@ def confirm_dataset(source,blob,sample,meta,missing):
                 timestamps=pd.to_datetime(combined.timestamp,errors="raise")
                 if not timestamps.is_monotonic_increasing or timestamps.duplicated().any():
                     raise ValueError("Urutan tiga bagian penelitian tidak valid.")
-                if tuple(np.cumsum([0]+sizes))!=split_boundaries(len(combined),split):
+                if tuple(np.cumsum([0]+sizes))!=split_boundaries(len(combined),(70,15,15)):
                     raise ValueError("Batas pembagian asli berbeda dari proporsi 70/15/15. Periksa tiga file penelitian.")
                 fit_blob=combined.to_csv(index=False).encode()
             else:fit_blob=blob
             df,x,valid=prepare_data(fit_blob,meta)
         except Exception as exc:
             st.warning("Dataset belum memenuhi persyaratan model.");st.code(str(exc));return
-        if source=="Data penelitian":st.caption(f"Seluruh {fmt_num(len(df),0)} baris penelitian dengan batas pembagian asli. Data testing hanya digunakan untuk evaluasi, bukan pelatihan atau optimasi GA.")
+        if source=="Data penelitian":st.caption(f"Seluruh {fmt_num(len(df),0)} baris penelitian dengan pembagian {split_name}. Data testing eksperimen hanya digunakan untuk evaluasi.")
         st.dataframe(partition_summary(df,split),hide_index=True,use_container_width=True)
         try:
-            parts=experimental_windows(df,x,valid,meta,128,split=split)
+            preview_x,preview_meta=x,meta
+            if refit:
+                scaler=fit_experiment_scaling(df,x,meta,split)
+                preview_x=apply_experiment_scaling(x,scaler)
+                preview_meta={**meta,"scaler_y":scaler["target"]}
+            parts=experimental_windows(df,preview_x,valid,preview_meta,128,split=split)
         except Exception as exc:
             st.warning("Dataset belum cukup untuk pelatihan: "+str(exc));return
         st.success(f"Data siap digunakan · {len(valid):,} jendela input valid")
         if st.button("Gunakan dataset ini",type="primary",key="review_to_train"):
-            st.session_state["review_dataset"]={"blob":fit_blob,"source":source,"split_name":split_name,"digest":hashlib.sha256(fit_blob).hexdigest()}
+            st.session_state["review_dataset"]={"blob":fit_blob,"source":source,"split_name":split_name,"digest":hashlib.sha256(fit_blob+split_name.encode()).hexdigest(),"refit":refit}
             st.session_state.pop("wc_config",None)
             st.session_state.update(wc_page="Konfigurasi Model")
             st.rerun()
@@ -759,7 +807,7 @@ def dataset_review():
                 blob=all_data.to_csv(index=False).encode()
                 if len(all_data)==99724:st.caption("Data awal penelitian: 99.720 laporan METAR · Setelah regularisasi: 99.724 titik waktu.")
             else:blob=parts[scope].read_bytes()
-            st.caption("Pilihan tampilan hanya untuk eksplorasi. Eksperimen data penelitian menggunakan ketiga bagian asli sesuai pembagian 70/15/15.")
+            st.caption("Pilihan tampilan hanya untuk eksplorasi. Eksperimen menggunakan keseluruhan dataset sesuai proporsi yang dipilih.")
         else:
             uploaded=st.file_uploader("Pilih CSV hasil preprocessing",type=["csv"],key="review_upload")
             if uploaded:blob=uploaded.getvalue()
@@ -951,7 +999,7 @@ def config_page():
             if ga_mode:st.caption("VMD memakai K dan alpha yang ditetapkan; GA mengoptimasi hyperparameter jaringan, bukan parameter VMD.")
         limit=st.selectbox("Batas sekuens pelatihan",[128,256,512,1024,2048],index=1 if ga_mode else 2,key=key+"_limit",
                            help="Batas komputasi eksperimen web, bukan hyperparameter penelitian.")
-        st.caption(f"Eksperimen web: pembagian kronologis {split_name}, scaler penelitian tetap dan batas sampel terpilih. Hasil terpisah dari pengujian final notebook.")
+        st.caption(f"Eksperimen web: pembagian kronologis {split_name}, batas sampel terpilih. Hasil terpisah dari pengujian final notebook.")
         if st.button("Simpan konfigurasi & lanjut",type="primary",key="cfg_confirm"):
             st.session_state["wc_config"]={"digest":reviewed["digest"],"preset":preset,"params":params,"mode":mode,"vm":vm,"ga":ga,"limit":limit,"research":research}
             go_to("Pelatihan Model")
@@ -983,21 +1031,21 @@ def training_page():
         progress=st.progress(0,text="Menyiapkan data…")
         try:
             result=run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,
-                lambda fraction,msg:progress.progress(min(1.,max(0.,float(fraction))),text=msg),ga=ga,split=split)
+                lambda fraction,msg:progress.progress(min(1.,max(0.,float(fraction))),text=msg),ga=ga,split=split,refit=reviewed.get("refit",source!="Data penelitian" or split!=(70,15,15)))
             result["run_id"]=hashlib.sha256((str(pd.Timestamp.now())+preset).encode()).hexdigest()[:12]
             result["metrik"]=dated_metrics(result["metrik"],result["prediksi"])
             result["source"]=source
             result["split_name"]=split_name
             result["training_mode"]=mode
             if research:
-                result["label"]=preset+" · konfigurasi penelitian (latih ulang)"
+                result["label"]=preset+" · hyperparameter penelitian (latih ulang)"
                 result["prediksi"]["Model"]=result["label"]
             st.session_state["trained_result"]=result
             st.session_state["trained_blob"]=blob if source=="Unggah CSV" else None
             st.session_state.pop("calc_result",None)
             hist=st.session_state.setdefault("wc_history",[])
             test_metrics=result["metrik"].query("Periode == 'Pengujian'")
-            hist.append({"ID":result["run_id"],"Tanggal (WIB)":fmt_date(pd.Timestamp.now(tz="UTC")),"Model":preset,"Pengaturan":mode,"Sumber":source,"RMSE":float(test_metrics["RMSE (knot)"].mean()),"MAE":float(test_metrics["MAE (knot)"].mean()),"R²":float(test_metrics["R²"].mean()),"metrics":result["metrik"][["Periode","Tanggal target (WIB)","Horizon (menit)","RMSE (knot)","MAE (knot)","R²"]].copy()})
+            hist.append({"ID":result["run_id"],"Tanggal (WIB)":fmt_date(pd.Timestamp.now(tz="UTC")),"Model":preset,"Pengaturan":mode,"Sumber":source,"Pembagian":split_name,"RMSE":float(test_metrics["RMSE (knot)"].mean()),"MAE":float(test_metrics["MAE (knot)"].mean()),"R²":float(test_metrics["R²"].mean()),"metrics":result["metrik"][["Periode","Tanggal target (WIB)","Horizon (menit)","RMSE (knot)","MAE (knot)","R²"]].copy()})
             st.session_state["wc_page"]="Evaluasi Model"
             st.session_state["eval_source"]="Hasil pelatihan sesi ini"
             progress.progress(1.,text="Pelatihan dan evaluasi selesai.")
