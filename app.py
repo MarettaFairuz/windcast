@@ -1,4 +1,4 @@
-"""WindCast 3.2 — antarmuka publik dan ruang penelitian.
+"""WindCast 3.5 — antarmuka publik dan ruang penelitian.
 Gunakan bersama engine.py dan artifacts/ dari eksperimen final.
 Waktu arsip mengikuti dataset asli; tidak dianggap real-time.
 """
@@ -321,7 +321,7 @@ def home():
             st.caption("Grafik memperlihatkan pengamatan 24 jam sebelum waktu prediksi (jika tersedia) dan perkiraan dua jam berikutnya.")
     else:
         st.info("Prakiraan belum bisa ditampilkan. Data hasil penelitian sedang disiapkan.")
-    st.markdown('<div class="wc-callout">Sumber data: METAR Juanda (OGIMET).</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wc-callout">Sumber data: METAR Juanda (OGIMET). WindCast menggunakan data pengamatan historis untuk prediksi 30–120 menit; bukan layanan meteorologi resmi.</div>', unsafe_allow_html=True)
 
 @st.cache_data(show_spinner=False, max_entries=5)
 def prepare_data(blob, meta):
@@ -339,14 +339,14 @@ def model_parameter_table(cfg, model):
             rows.append({"Hyperparameter":name,"Nilai":str(value)})
     return pd.DataFrame(rows)
 
-def experimental_windows(df,x,valid,meta,limit):
+def experimental_windows(df,x,valid,meta,limit,split=(70,15,15)):
     """Chronological, nonoverlapping partitions. Use only real target measurements."""
     if "target_aktual_kt" not in df:
         raise ValueError("Pelatihan membutuhkan kolom target_aktual_kt (kecepatan aktual dalam knot).")
     actual=pd.to_numeric(df.target_aktual_kt,errors="coerce").to_numpy(dtype=float)
     ts=df.timestamp.to_numpy(dtype="datetime64[ns]")
     available=df.tersedia_sejak.to_numpy(dtype="datetime64[ns]")
-    bounds=(0,int(.70*len(df)),int(.85*len(df)),len(df))
+    bounds=split_boundaries(len(df),split)
     # Training/validation/testing use disjoint source observations, including all 48 inputs and 4 targets.
     scale=float(meta["scaler_y"]["scale"][0]); offset=float(meta["scaler_y"]["min"][0])
     result=[]
@@ -386,11 +386,11 @@ def experimental_vmd(part,meta,vm,vmd_batch):
         raise ValueError("Jendela VMD yang konvergen kurang dari 20 pada salah satu bagian data.")
     return np.concatenate(out),Y[good],idx[good],actual[good]
 
-def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=None,ga=None):
+def run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,progress_fn=None,ga=None,split=(70,15,15)):
     """Train on chronological experimental partitions, never overwrite research artifacts."""
     from engine import import_sources, inverse_target
     import tensorflow as tf
-    parts=experimental_windows(df,x,valid,meta,limit)
+    parts=experimental_windows(df,x,valid,meta,limit,split=split)
     use_vmd=preset.startswith("VMD-")
     lstm,bilstm,vmd_batch=import_sources(A,use_vmd)
     if use_vmd:
@@ -522,21 +522,178 @@ def predict_experiment(result, x, when, meta):
     finally:tf.keras.backend.clear_session()
 
 
+SPLIT_OPTIONS={"70 / 15 / 15":(70,15,15),"80 / 10 / 10":(80,10,10),"60 / 20 / 20":(60,20,20)}
+
+def split_boundaries(n,split=(70,15,15)):
+    percentages=tuple(map(int,split))
+    if len(percentages)!=3 or sum(percentages)!=100 or min(percentages)<=0:
+        raise ValueError("Proporsi data harus berjumlah 100% dan setiap bagian tidak boleh kosong.")
+    return (0,n*percentages[0]//100,n*(percentages[0]+percentages[1])//100,n)
+
+def partition_summary(df,split):
+    bounds=split_boundaries(len(df),split)
+    rows=[]
+    for name,pct,lo,hi in zip(["Pelatihan","Validasi","Pengujian"],split,bounds[:-1],bounds[1:]):
+        rows.append({"Bagian":name,"Proporsi (%)":pct,"Jumlah baris":hi-lo,
+                     "Awal (WIB)":fmt_date(df.timestamp.iloc[lo]) if hi>lo else "—",
+                     "Akhir (WIB)":fmt_date(df.timestamp.iloc[hi-1]) if hi>lo else "—"})
+    return pd.DataFrame(rows)
+
+def dataset_quality(raw,meta):
+    stamps=pd.to_datetime(raw["timestamp"],errors="coerce",utc=True) if "timestamp" in raw else pd.Series(pd.NaT,index=raw.index,dtype="datetime64[ns, UTC]")
+    actual=pd.to_numeric(raw["target_aktual_kt"],errors="coerce") if "target_aktual_kt" in raw else pd.Series(np.nan,index=raw.index)
+    actual=actual.where(np.isfinite(actual)&(actual>=0))
+    counts=pd.DataFrame({"Variabel":list(raw.columns),"Nilai kosong":raw.isna().sum().to_numpy()})
+    counts["Kosong (%)"]=(counts["Nilai kosong"]*100/max(len(raw),1)).round(3)
+    ordered=stamps.dropna().drop_duplicates().sort_values()
+    irregular=int((ordered.diff().dropna()!=pd.Timedelta(minutes=30)).sum())
+    required={"timestamp","tersedia_sejak","gap_panjang","target_aktual_kt",*meta["fitur_full_model"]}
+    return stamps,actual,counts,irregular,sorted(required-set(raw.columns))
+
+def dataset_review():
+    st.title("Tinjauan Dataset")
+    st.caption("Periksa karakteristik data meteorologi dan siapkan sumber data untuk pemodelan.")
+    try:meta,_,_=read_contract(A)
+    except Exception as exc:
+        st.error("Metadata penelitian belum lengkap.");st.code(str(exc));return
+    sample=A/"data"/"train_scaled.csv"
+    with st.container(border=True):
+        st.subheader("Sumber data meteorologi")
+        source=st.radio("Sumber data",["Data penelitian","Unggah CSV"],horizontal=True,key="review_source")
+        blob=None
+        if source=="Data penelitian":
+            if sample.is_file():blob=sample.read_bytes()
+            else:st.warning("Data latih penelitian belum tersedia.")
+            st.caption("Menggunakan data latih penelitian, tanpa mengambil data validasi atau pengujian final.")
+        else:
+            uploaded=st.file_uploader("Pilih CSV hasil preprocessing",type=["csv"],key="review_upload")
+            if uploaded:blob=uploaded.getvalue()
+            st.caption("Gunakan format *_scaled.csv dengan scaler penelitian dan timestamp UTC. Data METAR mentah belum dapat diproses langsung.")
+            if sample.is_file():
+                st.download_button("Unduh contoh data",pd.read_csv(sample,nrows=1500).to_csv(index=False).encode(),"contoh_dataset_WindCast.csv","text/csv",key="review_template")
+        if blob is None:return
+    try:raw=pd.read_csv(BytesIO(blob))
+    except Exception as exc:
+        st.error("CSV tidak dapat dibaca.");st.code(str(exc));return
+    if raw.empty:st.warning("Dataset kosong.");return
+    stamps,actual,quality,irregular,missing=dataset_quality(raw,meta)
+    with st.container(border=True):
+        st.subheader("Karakteristik pengamatan")
+        c=st.columns(3)
+        c[0].metric("Jumlah baris",f"{len(raw):,}")
+        c[1].metric("Jumlah kolom",len(raw.columns))
+        c[2].metric("Pengamatan angin valid",f"{actual.notna().sum():,}")
+        if stamps.notna().any():st.caption(f"Periode: {fmt_date(stamps.min())} – {fmt_date(stamps.max())}")
+        with st.expander("Lihat sampel data"):
+            st.dataframe(raw.head(30),hide_index=True,use_container_width=True)
+    with st.container(border=True):
+        st.subheader("Pemeriksaan kualitas data")
+        c=st.columns(3)
+        c[0].metric("Timestamp tidak valid",int(stamps.isna().sum()))
+        c[1].metric("Timestamp duplikat",int(stamps[stamps.notna()].duplicated().sum()))
+        c[2].metric("Interval tidak reguler",irregular)
+        if "gap_panjang" in raw:
+            st.caption(f"Baris bertanda gap panjang: {int((pd.to_numeric(raw.gap_panjang,errors='coerce')==1).sum()):,}.")
+        st.caption("Nilai kosong dihitung pada CSV yang tersedia setelah preprocessing, bukan pada METAR mentah.")
+        st.dataframe(quality,hide_index=True,use_container_width=True)
+        if missing:st.warning("Kolom wajib yang belum tersedia: "+", ".join(missing))
+    if actual.notna().any():
+        with st.container(border=True):
+            st.subheader("Statistik kecepatan angin")
+            v=actual.dropna()
+            c=st.columns(4)
+            for col,label,val in zip(c,["Rata-rata","Median","Minimum","Maksimum"],[v.mean(),v.median(),v.min(),v.max()]):
+                col.metric(label,fmt_num(val,2)+" kt")
+            st.caption(f"Standar deviasi: {fmt_num(v.std(),2)} knot · Berdasarkan target pengamatan aktual, tanpa imputasi nilai kosong.")
+            # Limit serialization by drawing the histogram from full-data bin counts.
+            counts,edges=np.histogram(v,bins=30)
+            hist=pd.DataFrame({"Awal":edges[:-1],"Akhir":edges[1:],"Frekuensi":counts})
+            st.altair_chart(alt.Chart(hist).mark_bar(color="#128B99").encode(
+                x=alt.X("Awal:Q",bin="binned",title="Kecepatan angin (knot)"),x2="Akhir:Q",
+                y=alt.Y("Frekuensi:Q",title="Frekuensi")),use_container_width=True)
+            box_data=pd.DataFrame({"Kecepatan (knot)":v if len(v)<=5000 else v.sample(5000,random_state=42)})
+            st.altair_chart(alt.Chart(box_data).mark_boxplot(color="#2563B5",size=45).encode(
+                x=alt.X("Kecepatan (knot):Q",title="Kecepatan angin (knot)")),use_container_width=True)
+            if len(v)>5000:st.caption("Boxplot menggunakan sampel acak 5.000 pengamatan; statistik ringkas dan histogram memakai seluruh pengamatan valid.")
+        with st.container(border=True):
+            st.subheader("Pola temporal angin")
+            period=st.radio("Resolusi grafik",["Rata-rata harian (seluruh periode)","Interval 30 menit (7 hari terakhir)"],horizontal=True,key="review_resolution")
+            series=pd.DataFrame({"timestamp":stamps,"Kecepatan angin":actual}).dropna(subset=["timestamp"]).sort_values("timestamp")
+            series=series.groupby("timestamp")["Kecepatan angin"].mean().to_frame()
+            if not series.empty:
+                if period.startswith("Rata-rata"):
+                    # Aggregate into calendar days in WIB, then return UTC timestamps to shared chart helper.
+                    series.index=series.index.tz_convert("Asia/Jakarta")
+                    series=series.resample("D").mean()
+                    series.index=series.index.tz_convert("UTC")
+                else:series=series.loc[series.index>=series.index.max()-pd.Timedelta(days=7)]
+                utc_line_chart(series,"Waktu pengamatan (WIB)","Kecepatan angin (knot)",["#087E8B"])
+    with st.container(border=True):
+        st.subheader("Hubungan antarvariabel")
+        candidates=[f for f in meta["fitur_full_model"] if f in raw]
+        defaults=[f for f in ["suhu_C","titik_embun_C","tekanan_hPa","arah_sin","arah_cos","gust_kt"] if f in candidates]
+        cols=st.multiselect("Fitur meteorologi",candidates,default=defaults,key="review_corr_features")
+        numeric=raw[cols].apply(pd.to_numeric,errors="coerce").replace([np.inf,-np.inf],np.nan)
+        numeric["Angin aktual (kt)"]=actual
+        if len(numeric.columns)>=2:
+            corr=numeric.corr(method="pearson",min_periods=3)
+            long=corr.rename_axis("Variabel 1").reset_index().melt(id_vars="Variabel 1",var_name="Variabel 2",value_name="Korelasi")
+            st.altair_chart(alt.Chart(long).mark_rect().encode(
+                x=alt.X("Variabel 1:N",title=None,axis=alt.Axis(labelAngle=-40)),
+                y=alt.Y("Variabel 2:N",title=None),
+                color=alt.Color("Korelasi:Q",scale=alt.Scale(domain=[-1,0,1],range=["#D97706","#F4F7FA","#087E8B"])),
+                tooltip=["Variabel 1","Variabel 2",alt.Tooltip("Korelasi:Q",format=".3f")]),use_container_width=True)
+            st.caption("Korelasi Pearson dihitung pada fitur siap model (sebagian telah diskalakan). Nilai kosong dapat muncul pada variabel konstan.")
+            with st.expander("Matriks korelasi"):
+                st.dataframe(corr.round(3),use_container_width=True)
+        else:st.info("Pilih minimal satu fitur untuk dibandingkan dengan angin aktual.")
+    with st.container(border=True):
+        st.subheader("Konfigurasi data pemodelan")
+        split_name=st.selectbox("Proporsi latih / validasi / uji (%)",list(SPLIT_OPTIONS),key="review_split")
+        split=SPLIT_OPTIONS[split_name]
+        st.caption("Pembagian berdasarkan urutan waktu. Jendela 48 pengamatan dan empat target tidak melintasi batas bagian. Scaler penelitian digunakan tetap; evaluasi web terpisah dari evaluasi final notebook.")
+        if missing:return
+        try:
+            df,x,valid=prepare_data(blob,meta)
+        except Exception as exc:
+            st.warning("Dataset belum memenuhi persyaratan model.");st.code(str(exc));return
+        st.dataframe(partition_summary(df,split),hide_index=True,use_container_width=True)
+        try:
+            parts=experimental_windows(df,x,valid,meta,128,split=split)
+        except Exception as exc:
+            st.warning("Dataset belum cukup untuk pelatihan: "+str(exc));return
+        st.success(f"Data siap digunakan · {len(valid):,} jendela input valid")
+        if st.button("Lanjut ke pelatihan",type="primary",key="review_to_train"):
+            st.session_state["review_dataset"]={"blob":blob,"source":source,"split_name":split_name}
+            st.session_state.update(wc_page="Pelatihan & Evaluasi",modeling_section="Pelatihan model",train_source="Dataset yang ditinjau",train_split=split_name)
+            st.rerun()
+
+
 def training_page():
     st.title("Pelatihan & Evaluasi")
+    section=st.radio("Bagian",["Pelatihan model","Hasil penelitian"],horizontal=True,key="modeling_section",label_visibility="collapsed")
+    if section=="Hasil penelitian":
+        research_results()
+        return
     st.caption("Pilih data, atur parameter, dan latih model prediksi kecepatan angin.")
     try:meta,lock,vm=read_contract(A)
     except Exception as exc:
         st.error("Paket penelitian belum lengkap.");st.code(str(exc));return
     with st.container(border=True):
         st.subheader("Sumber data")
-        source=st.radio("Pilih sumber",["Data penelitian","Unggah CSV"],horizontal=True,key="train_source")
+        reviewed=st.session_state.get("review_dataset")
+        source_options=["Data penelitian","Unggah CSV"]+(["Dataset yang ditinjau"] if reviewed else [])
+        if st.session_state.get("train_source") not in source_options:st.session_state["train_source"]=source_options[0]
+        source=st.radio("Pilih sumber",source_options,horizontal=True,key="train_source")
         blob=None
         sample=A/"data"/"train_scaled.csv"
         if source=="Data penelitian":
             if sample.is_file():blob=sample.read_bytes()
             else:st.warning("Data pelatihan belum tersedia.")
             st.caption("Menggunakan data latih penelitian; dibagi kembali secara kronologis untuk eksperimen, tanpa memakai data pengujian final.")
+        elif source=="Dataset yang ditinjau":
+            blob=reviewed["blob"]
+            st.caption("Menggunakan dataset yang dipilih di Tinjauan Dataset: "+reviewed["source"]+".")
         else:
             upload=st.file_uploader("Unggah CSV hasil preprocessing",type=["csv"],key="train_upload")
             if upload:blob=upload.getvalue()
@@ -549,70 +706,103 @@ def training_page():
             st.error("Format data belum sesuai.");st.code(str(exc));return
         if not valid:st.warning("Tidak ada jendela input yang valid.");return
         st.success(f"Data siap · {len(df):,} baris · {len(valid):,} jendela input valid")
+        split_name=st.selectbox("Proporsi latih / validasi / uji (%)",list(SPLIT_OPTIONS),
+                                index=list(SPLIT_OPTIONS).index(reviewed["split_name"]) if source=="Dataset yang ditinjau" else 0,key="train_split")
+        split=SPLIT_OPTIONS[split_name]
+        with st.expander("Periode pembagian data"):st.dataframe(partition_summary(df,split),hide_index=True,use_container_width=True)
+
     with st.container(border=True):
         st.subheader("Pemilihan model")
         preset=st.selectbox("Model prediksi",list(MODELS),index=MODELS.index(lock["Selected_Model"]),key="train_model")
         cfg=lock["Models"][preset]["Config"]
-        modes=["Konfigurasi penelitian","Atur parameter sendiri"]
-        if "GA-" in preset:modes.append("Optimasi GA")
+        modes=["Hyperparameter hasil penelitian","Hyperparameter manual"]
+        if "GA-" in preset:modes.append("Optimasi ulang Genetic Algorithm")
         mode=st.radio("Pengaturan model",modes,horizontal=True,key="train_mode_"+preset)
     key="training32_"+preset+"_"+mode
     with st.container(border=True):
-        st.subheader("Hyperparameter pelatihan")
-        configurable=mode!="Konfigurasi penelitian"
-        ga_mode=mode=="Optimasi GA"
-        c=st.columns(2)
-        units=c[0].slider(units_label(preset),32,128,int(cfg["units"]),step=32,key=key+"_units",disabled=not configurable)
-        lr=c[1].number_input("Learning rate",.0001,.01,float(cfg["learning_rate"]),step=.0001,format="%.10f",key=key+"_lr",disabled=not configurable)
-        dropout=c[0].number_input("Dropout",0.,.5,float(cfg["dropout_rate"]),step=.01,format="%.10f",key=key+"_drop",disabled=not configurable)
-        batches=[32,64,128]
-        batch=c[1].select_slider("Batch size",batches,value=int(cfg["batch_size"]),key=key+"_bs",disabled=not configurable)
-        epochs=c[0].slider("Epochs maksimum",1,30,3 if ga_mode else int(cfg.get("epochs",30)),key=key+"_ep",disabled=not configurable)
-        patience=c[1].slider("Early stopping (patience)",1,10,int(cfg.get("patience",10)),key=key+"_pa",disabled=not configurable)
-        seed=c[0].number_input("Seed",min_value=0,max_value=2147483647,value=int(cfg.get("seed",cfg.get("Seed",42))),step=1,key=key+"_seed",disabled=not configurable)
-        limit=c[1].selectbox("Batas sekuens pelatihan", [128,256,512,1024,2048],index=2,key=key+"_limit",
-                             help="Batas komputasi eksperimen web, bukan hyperparameter penelitian.")
-        params={"units":int(units),"learning_rate":float(lr),"dropout_rate":float(dropout),"batch_size":int(batch),
-                "epochs":int(epochs),"patience":int(patience),"seed":int(seed)}
-        if not configurable:
-            params.update({k:cfg.get(k,cfg.get("Seed",42) if k=="seed" else v) for k,v in params.items()})
-            params["epochs"]=cfg.get("epochs",30);params["patience"]=cfg.get("patience",10)
+        ga_mode=mode=="Optimasi ulang Genetic Algorithm"
+        manual=mode=="Hyperparameter manual"
+        research=mode=="Hyperparameter hasil penelitian"
+        params={k:cfg[k] for k in ("units","learning_rate","dropout_rate","batch_size")}
+        params.update(epochs=int(cfg.get("epochs",30)),patience=int(cfg.get("patience",10)),
+                      seed=int(cfg.get("seed",cfg.get("Seed",42))))
+        ga=None
+        if research:
+            st.subheader("Hyperparameter hasil penelitian")
+            st.dataframe(model_parameter_table(params,preset),hide_index=True,use_container_width=True)
+            st.caption("Model dilatih ulang menggunakan hyperparameter yang sama dengan notebook penelitian.")
+        elif manual:
+            st.subheader("Hyperparameter pelatihan")
+            c=st.columns(2)
+            params["units"]=c[0].slider(units_label(preset),32,128,int(cfg["units"]),step=32,key=key+"_units")
+            params["learning_rate"]=c[1].number_input("Learning rate",.0001,.01,float(cfg["learning_rate"]),step=.0001,format="%.10f",key=key+"_lr")
+            params["dropout_rate"]=c[0].number_input("Dropout",0.,.5,float(cfg["dropout_rate"]),step=.01,format="%.10f",key=key+"_drop")
+            params["batch_size"]=c[1].select_slider("Batch size",[32,64,128],value=int(cfg["batch_size"]),key=key+"_bs")
+            if "GA-" in preset:st.caption("Nilai awal berasal dari hasil GA penelitian. Mode manual tidak menjalankan pencarian GA baru.")
+        else:
+            st.subheader("Konfigurasi Genetic Algorithm")
+            st.caption("GA menentukan kombinasi terbaik berdasarkan rata-rata RMSE validasi empat horizon.")
+            profile=st.radio("Konfigurasi pencarian",["Uji cepat","Konfigurasi GA penelitian","Atur sendiri"],horizontal=True,key=key+"_ga_profile")
+            custom=profile=="Atur sendiri"
+            full=profile=="Konfigurasi GA penelitian"
+            defaults={"population":10 if full else 3,"generations":10 if full else 2,
+                      "crossover":.8,"mutation":.1,"tournament":3,"patience":5}
+            if custom:
+                a,b=st.columns(2)
+                pop=a.slider("Population size",3,10,3,key=key+"_pop")
+                gen=b.slider("Maximum generations",1,10,2,key=key+"_gen")
+                crossover=a.slider("Crossover rate",0.,1.,.8,.05,key=key+"_cross")
+                mutation=b.slider("Mutation rate",0.,1.,.1,.05,key=key+"_mut")
+                tournament=a.slider("Tournament size",2,3,3,key=key+"_tour")
+                ga_pat=b.slider("GA patience",1,5,5,key=key+"_gapat")
+                ga={"population":pop,"generations":gen,"crossover":crossover,"mutation":mutation,"tournament":tournament,"patience":ga_pat}
+            else:
+                ga=defaults
+                st.dataframe(pd.DataFrame({"Pengaturan":["Population size","Maximum generations","Crossover rate","Mutation rate","Tournament size","GA patience"],"Nilai":[str(ga[k]) for k in ["population","generations","crossover","mutation","tournament","patience"]]}),hide_index=True,use_container_width=True)
+            st.markdown("**Ruang pencarian hyperparameter**")
+            st.dataframe(pd.DataFrame({"Hyperparameter":[units_label(preset),"Learning rate","Dropout","Batch size"],
+                "Ruang pencarian":["32, 64, 96, 128","0,0001–0,01","0–0,5","32, 64, 128"]}),hide_index=True,use_container_width=True)
+            st.caption("Konfigurasi terbaik dari penelitian menjadi salah satu kandidat awal. Nilai akhir ditentukan oleh GA, bukan input manual.")
+            if full:
+                st.warning("Konfigurasi GA penelitian dapat menjalankan hingga 100 evaluasi kandidat. Pada Streamlit Cloud, proses ini dapat berlangsung lama atau melampaui kapasitas server. Hasil web tetap merupakan eksperimen dengan batas sampel.")
+            else:
+                st.caption(f"Maksimum {ga['population']*ga['generations']} evaluasi kandidat sebelum pelatihan model akhir.")
+        if not research:
+            st.markdown("**Pengaturan pelatihan**")
+            c=st.columns(2)
+            fast_ga=ga_mode and profile!="Konfigurasi GA penelitian"
+            pkey=key+("_"+profile if ga_mode else "")
+            params["epochs"]=c[0].slider("Epochs per kandidat dan model akhir" if ga_mode else "Epochs maksimum",1,30,3 if fast_ga else int(cfg.get("epochs",30)),key=pkey+"_ep",disabled=ga_mode and full)
+            params["patience"]=c[1].slider("Early stopping (patience)",1,10,3 if fast_ga else int(cfg.get("patience",10)),key=pkey+"_pa",disabled=ga_mode and full)
+            params["seed"]=int(c[0].number_input("Seed",min_value=0,max_value=2147483647,value=int(params["seed"]),step=1,key=pkey+"_seed",disabled=ga_mode and full))
         vm={**vm,"config":dict(vm["config"])}
         if preset.startswith("VMD-"):
             st.markdown("**Parameter VMD**")
-            a,b=st.columns(2)
-            k=a.slider("Jumlah IMF (K)",2,8,int(vm["config"]["K"]),key=key+"_k",disabled=not configurable)
-            alpha=b.select_slider("Alpha",options=[500,1000,2000,3000,4000,5000],value=int(vm["config"]["alpha"]),key=key+"_alpha",disabled=not configurable)
-            if configurable:vm["config"].update(K=int(k),alpha=float(alpha))
-        ga=None
-        if ga_mode:
-            st.markdown("**Genetic Algorithm**")
-            st.caption("Kandidat dipilih dengan RMSE validasi empat horizon. Nilai di atas menjadi kandidat awal; GA mencari kombinasi baru dalam ruang penelitian.")
-            a,b=st.columns(2)
-            pop=a.slider("Ukuran populasi",3,10,3,key=key+"_pop")
-            gen=b.slider("Jumlah generasi",1,10,2,key=key+"_gen")
-            crossover=a.slider("Crossover rate",0.,1.,.8,.05,key=key+"_cross")
-            mutation=b.slider("Mutation rate",0.,1.,.1,.05,key=key+"_mut")
-            tournament=a.slider("Tournament size",2,3,3,key=key+"_tour")
-            ga_pat=b.slider("GA patience",1,5,5,key=key+"_gapat")
-            ga={"population":pop,"generations":gen,"crossover":crossover,"mutation":mutation,"tournament":tournament,"patience":ga_pat}
-            st.caption(f"Maksimum {pop*gen} kandidat + pelatihan model akhir. Default GA web: 3 epoch per kandidat supaya lebih ringan; dapat diubah hingga 30 epoch. Durasi bergantung pada server.")
-        elif "GA-" in preset:
-            st.caption("Menggunakan konfigurasi hasil GA sebagai acuan; pencarian GA baru hanya dijalankan pada mode Optimasi GA.")
-        st.caption("Eksperimen web: pembagian kronologis 70/15/15 pada sumber terpilih, dengan batas sampel. Hasil terpisah dari pengujian final penelitian.")
-        if st.button("Mulai pelatihan model",type="primary",key="train_run"):
+            if research or (ga_mode and full):
+                st.write(f"K = {vm['config']['K']} · Alpha = {vm['config']['alpha']:g}")
+            else:
+                a,b=st.columns(2)
+                k=a.slider("Jumlah IMF (K)",2,8,int(vm["config"]["K"]),key=key+"_k")
+                alpha=b.select_slider("Alpha",options=[500,1000,2000,3000,4000,5000],value=int(vm["config"]["alpha"]),key=key+"_alpha")
+                vm["config"].update(K=int(k),alpha=float(alpha))
+            if ga_mode:st.caption("VMD memakai K dan alpha yang ditetapkan; GA mengoptimasi hyperparameter jaringan, bukan parameter VMD.")
+        limit=st.selectbox("Batas sekuens pelatihan",[128,256,512,1024,2048],index=1 if ga_mode else 2,key=key+"_limit",
+                           help="Batas komputasi eksperimen web, bukan hyperparameter penelitian.")
+        st.caption(f"Eksperimen web: pembagian kronologis {split_name}, scaler penelitian tetap dan batas sampel terpilih. Hasil terpisah dari pengujian final notebook.")
+        if st.button("Mulai optimasi & pelatihan" if ga_mode else "Mulai pelatihan model",type="primary",key="train_run"):
             progress=st.progress(0,text="Menyiapkan data…")
             try:
                 result=run_manual_experiment(df,x,valid,meta,vm,preset,params,limit,
-                    lambda fraction,msg:progress.progress(min(1.,max(0.,float(fraction))),text=msg),ga=ga)
+                    lambda fraction,msg:progress.progress(min(1.,max(0.,float(fraction))),text=msg),ga=ga,split=split)
                 result["run_id"]=hashlib.sha256((str(pd.Timestamp.now())+preset).encode()).hexdigest()[:12]
                 result["source"]=source
+                result["split_name"]=split_name
                 result["training_mode"]=mode
-                if mode=="Konfigurasi penelitian":
+                if research:
                     result["label"]=preset+" · konfigurasi penelitian (latih ulang)"
                     result["prediksi"]["Model"]=result["label"]
                 st.session_state["trained_result"]=result
-                st.session_state["trained_blob"]=blob if source=="Unggah CSV" else None
+                st.session_state["trained_blob"]=blob if source=="Unggah CSV" or (source=="Dataset yang ditinjau" and reviewed["source"]=="Unggah CSV") else None
                 st.session_state.pop("calc_result",None)
                 progress.progress(1.,text="Pelatihan dan evaluasi selesai.")
             except Exception as exc:
@@ -623,7 +813,7 @@ def training_page():
     if saved is None:return
     st.subheader("Hasil pelatihan terakhir")
     st.success(saved["label"]+" berhasil dilatih.")
-    st.caption(f"Sumber: {saved['source']} · {saved['n'][0]} sekuens latih · {saved['n'][1]} validasi · {saved['n'][2]} pengujian · ID {saved['run_id']}")
+    st.caption(f"Sumber: {saved['source']} · Pembagian {saved.get('split_name','70 / 15 / 15')} · {saved['n'][0]} sekuens latih · {saved['n'][1]} validasi · {saved['n'][2]} pengujian · ID {saved['run_id']}")
     with st.expander("Konfigurasi model hasil pelatihan"):
         st.dataframe(model_parameter_table(saved["params"],saved["preset"]),hide_index=True,use_container_width=True)
         if saved["vmd"]:st.json(saved["vmd"])
@@ -1121,35 +1311,28 @@ def research_analysis():
             d=csv_file(f)
             if d is not None:st.dataframe(d,hide_index=True,use_container_width=True);download(d,f.name,"audit_dl")
 
-def about():
-    st.title("Tentang Sistem")
-    st.caption("Metode, sumber data, dan transparansi hasil penelitian WindCast.")
-    tab=st.radio("Bagian",["Informasi sistem","Hasil penelitian"],horizontal=True,key="about_tab")
-    if tab=="Informasi sistem":
-        st.subheader("Peramalan angin jangka pendek")
-        st.write("WindCast merupakan sistem berbasis web untuk menyajikan perkiraan kecepatan angin di Bandara Internasional Juanda hingga dua jam ke depan, pada interval 30 menit. Sistem ini menyediakan informasi pendukung bagi pilot, maskapai, dan pihak operasional bandara serta dapat diakses oleh masyarakat umum.")
-        c=st.columns(3);c[0].metric("Model diteliti",len(MODELS));c[1].metric("Waktu perkiraan","30–120 menit");c[2].metric("Model terpilih",locked_model() or "—")
-        st.subheader("Sumber data")
-        st.write("Laporan METAR Stasiun Meteorologi Juanda (WARR) yang diperoleh melalui OGIMET, kemudian diproses sesuai metode penelitian.")
-        st.markdown("[OGIMET](https://www.ogimet.com/)")
-        st.subheader("Cara kerja")
-        st.write("Model membaca 48 pengamatan berurutan dengan interval 30 menit, mengolah fitur meteorologi, dan menghasilkan empat perkiraan. Model terpilih ditentukan berdasarkan RMSE rata-rata terendah pada data validasi; data pengujian hanya digunakan untuk evaluasi akhir.")
-        st.write("Delapan konfigurasi yang dievaluasi: "+", ".join(MODELS)+".")
-        st.subheader("Ketersediaan data")
-        st.write("Versi ini menggunakan data pengamatan historis dan dapat menghitung prediksi dari data yang sudah diproses. Pengambilan METAR terbaru dan preprocessing otomatis belum diaktifkan. Seluruh waktu di halaman utama, grafik, filter tanggal dan tabel ditampilkan dalam WIB. Data asli dan proses model tetap menggunakan waktu METAR (UTC).")
-        st.caption("WindCast adalah luaran penelitian, bukan layanan resmi meteorologi atau navigasi penerbangan.")
-    else:
-        page=st.selectbox("Bagian hasil penelitian",["Perbandingan model","Pengamatan vs prediksi","Konfigurasi & pelatihan","Analisis lanjutan"],key="research_page")
-        {"Perbandingan model":comparison,"Pengamatan vs prediksi":historical,"Konfigurasi & pelatihan":configuration,"Analisis lanjutan":research_analysis}[page]()
+def research_results():
+    st.subheader("Hasil penelitian")
+    st.caption("Hasil pemodelan final dari notebook skripsi, terpisah dari eksperimen pelatihan di website.")
+    page=st.selectbox("Bagian hasil penelitian",["Perbandingan model","Pengamatan vs prediksi","Konfigurasi & pelatihan","Analisis lanjutan"],key="research_page")
+    {"Perbandingan model":comparison,"Pengamatan vs prediksi":historical,"Konfigurasi & pelatihan":configuration,"Analisis lanjutan":research_analysis}[page]()
+
 
 with st.sidebar:
     st.markdown('<div class="wc-brand"><span class="wc-logo">≋</span><div><b>WindCast</b><small>WIND FORECAST</small></div></div>',unsafe_allow_html=True)
-    pages={"Beranda":"Beranda","Visualisasi Data":"Visualisasi Data","Pelatihan & Evaluasi":"Pelatihan & Evaluasi","Indikator Kondisi Angin":"Kondisi Angin","Tentang Sistem":"Tentang Sistem"}
+    groups=[
+        ("INFORMASI ANGIN",{"Beranda":"Beranda","Visualisasi Data":"Visualisasi Data","Indikator Kondisi Angin":"Kondisi Angin"}),
+        ("PEMODELAN",{"Tinjauan Dataset":"Tinjauan Dataset","Pelatihan & Evaluasi":"Pelatihan & Evaluasi"})
+    ]
+    pages={k:v for _,items in groups for k,v in items.items()}
     if st.session_state.get("wc_page") not in pages:
-        st.session_state["wc_page"] = "Beranda"
-    for nav, label in pages.items():
-        st.button(label, key="wc_nav_" + nav, type="primary" if st.session_state["wc_page"] == nav else "secondary",
-                  use_container_width=True, on_click=lambda target=nav: st.session_state.update({"wc_page":target}))
+        st.session_state["wc_page"]="Beranda"
+    for i,(group,items) in enumerate(groups):
+        if i:st.divider()
+        if group:st.markdown(f'<div style="color:#a7d1dd;font-size:.72rem;font-weight:700;letter-spacing:.07em;margin:.1rem 0 .25rem">{group}</div>',unsafe_allow_html=True)
+        for nav,label in items.items():
+            st.button(label,key="wc_nav_"+nav,type="primary" if st.session_state["wc_page"]==nav else "secondary",
+                      use_container_width=True,on_click=lambda target=nav:st.session_state.update({"wc_page":target}))
     page=st.session_state["wc_page"]
     st.divider()
     st.markdown("**Stasiun Juanda (WARR)**")
@@ -1159,7 +1342,7 @@ with st.sidebar:
 
 
 try:
-    {"Beranda":home,"Visualisasi Data":visualization,"Pelatihan & Evaluasi":training_page,"Indikator Kondisi Angin":indicators,"Tentang Sistem":about}[page]()
+    {"Beranda":home,"Visualisasi Data":visualization,"Pelatihan & Evaluasi":training_page,"Indikator Kondisi Angin":indicators,"Tinjauan Dataset":dataset_review}[page]()
 except Exception as exc:
     st.error("Bagian ini belum dapat ditampilkan. Coba kembali ke Beranda atau periksa data yang tersedia.")
     with st.expander("Detail teknis"):st.code(str(exc))
